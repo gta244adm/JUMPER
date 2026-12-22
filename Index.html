@@ -1,1 +1,102 @@
 
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#090812">
+  <title>JUMPER — Private Network</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: #090812;
+      color: #f5f3ff;
+      font-family: Arial, sans-serif;
+      display: grid;
+      place-items: center;
+    }
+    .app {
+      width: min(440px, 92%);
+      padding: 32px 24px;
+      background: #151322;
+      border: 1px solid #332653;
+      border-radius: 20px;
+      text-align: center;
+      box-shadow: 0 15px 60px #0008;
+    }
+    .logo {
+      font-size: 38px;
+      font-weight: 900;
+      letter-spacing: 5px;
+      color: #ad83ff;
+    }
+    .subtitle { color: #aaa4bd; margin-bottom: 28px; }
+    input, button {
+      width: 100%;
+      padding: 15px;
+      margin-top: 12px;
+      border-radius: 10px;
+      font-size: 15px;
+    }
+    input {
+      background: #0d0b17;
+      border: 1px solid #40345d;
+      color: white;
+      outline: none;
+    }
+    button {
+      border: 0;
+      background: #874bfa;
+      color: white;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    button.secondary { background: #29233b; }
+    button:hover { filter: brightness(1.15); }
+    #result {
+      margin-top: 22px;
+      color: #c9b5ff;
+      overflow-wrap: anywhere;
+    }
+    footer { color: #777185; font-size: 12px; margin-top: 30px; }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <div class="logo">JUMPER</div>
+    <p class="subtitle">PRIVATE COMMUNICATION NETWORK</p>
+
+    <input id="roomCode" placeholder="Digite o código da sala">
+
+    <button onclick="joinRoom()">ENTRAR NA SALA</button>
+    <button class="secondary" onclick="createRoom()">CRIAR SALA PRIVADA</button>
+
+    <div id="result"></div>
+
+    <footer>JUMPER NETWORK · PRIVATE ACCESS</footer>
+  </main>
+
+  <script>
+    function createRoom() {
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      let code = "";
+      for (let i = 0; i < 8; i++) {
+        code += chars[Math.floor(Math.random() * chars.length)];
+      }
+      document.getElementById("roomCode").value = code;
+      document.getElementById("result").textContent =
+        "Código criado: " + code;
+    }
+
+    function joinRoom() {
+      const code = document.getElementById("roomCode").value.trim();
+      document.getElementById("result").textContent = code
+        ? "Código informado: " + code + ". Servidor ainda não conectado."
+        : "Digite um código primeiro.";
+    }
+  </script>
+</body>
+</html>
