@@ -75,7 +75,13 @@
       <h2>Conta JUMPER</h2>
       <div id="authInfo">Entre com seu e-mail para criar e recuperar suas próprias salas. Os participantes ainda podem entrar usando o código da sala.</div>
       <input id="authEmail" type="email" autocomplete="email" placeholder="Seu e-mail">
-      <button id="authButton" onclick="sendLoginLink()">ENVIAR LINK DE ACESSO</button>
+      <button id="authButton" onclick="sendLoginCode()">ENVIAR CÓDIGO</button>
+      <div id="codeStep" style="display:none">
+        <input id="authCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Código do e-mail">
+        <button id="verifyButton" onclick="verifyLoginCode()">CONFIRMAR CÓDIGO</button>
+        <button id="resendButton" class="secondary" onclick="sendLoginCode()">REENVIAR CÓDIGO</button>
+        <button class="secondary" onclick="changeEmail()">TROCAR E-MAIL</button>
+      </div>
       <button id="signOutButton" class="secondary" onclick="signOut()" style="display:none">SAIR DA CONTA</button>
       <div id="accountStatus" role="status">Não conectado.</div>
     </section>
@@ -124,6 +130,18 @@
     const SAVED_EMAIL_KEY = "jumper_last_login_email";
     authEmail.value = localStorage.getItem(SAVED_EMAIL_KEY) || "";
 
+    const authButton = document.getElementById("authButton");
+    const resendButton = document.getElementById("resendButton");
+    const verifyButton = document.getElementById("verifyButton");
+    const authCode = document.getElementById("authCode");
+    const PENDING_KEY = "jumper_pending_code";
+    const PENDING_TTL_MS = 60 * 60 * 1000;
+    const RESEND_WAIT_S = 60;
+
+    let pendingEmail = "";
+    let sendingCode = false;
+    let verifyingCode = false;
+    let cooldownTimer = null;
     let currentUser = null;
     let currentRoom = "";
     let currentName = "";
@@ -136,50 +154,145 @@
       document.getElementById("joinButton").disabled = loading;
     }
 
-    async function sendLoginLink() {
-      const email = authEmail.value.trim();
-      localStorage.setItem(SAVED_EMAIL_KEY, email);
+    function savePending(email, sentAt) {
+      pendingEmail = email;
+      try {
+        if (email) localStorage.setItem(PENDING_KEY, JSON.stringify({ email, sentAt }));
+        else localStorage.removeItem(PENDING_KEY);
+      } catch (error) {
+        console.warn(error);
+      }
+    }
 
-      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    function restorePending() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(PENDING_KEY));
+        if (saved && Date.now() - saved.sentAt < PENDING_TTL_MS) {
+          pendingEmail = saved.email;
+          const left = RESEND_WAIT_S - Math.floor((Date.now() - saved.sentAt) / 1000);
+          if (left > 0) startCooldown(left);
+        }
+      } catch (error) {
+        console.warn(error);
+      }
+    }
+
+    function startCooldown(seconds) {
+      clearInterval(cooldownTimer);
+      const until = Date.now() + seconds * 1000;
+      const tick = () => {
+        const left = Math.ceil((until - Date.now()) / 1000);
+        if (left <= 0) {
+          clearInterval(cooldownTimer);
+          cooldownTimer = null;
+        }
+        resendButton.disabled = authButton.disabled = left > 0 || sendingCode;
+        resendButton.textContent =
+          left > 0 ? "REENVIAR EM " + left + "s" : "REENVIAR CÓDIGO";
+      };
+      cooldownTimer = setInterval(tick, 1000);
+      tick();
+    }
+
+    async function sendLoginCode() {
+      if (sendingCode || cooldownTimer) return;
+
+      const email = pendingEmail || authEmail.value.trim();
+
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         accountStatus.textContent = "Digite um endereço de e-mail válido.";
         return;
       }
 
-      const button = document.getElementById("authButton");
-      button.disabled = true;
-      accountStatus.textContent = "Enviando link de acesso...";
+      sendingCode = true;
+      authButton.disabled = resendButton.disabled = true;
+      accountStatus.textContent = "Enviando código...";
 
       try {
-        const redirectTo = window.location.href.split("#")[0];
-        const { error } = await client.auth.signInWithOtp({
-          email,
-          options: { emailRedirectTo: redirectTo }
-        });
-
+        localStorage.setItem(SAVED_EMAIL_KEY, email);
+        const { error } = await client.auth.signInWithOtp({ email });
         if (error) throw error;
 
-        accountStatus.textContent =
-          "Se o endereço estiver autorizado, o Supabase enviará um link. Confira a caixa de entrada, Spam e Promoções.";
+        savePending(email, Date.now());
+        authCode.value = "";
+        sendingCode = false;
+        updateAuthUI(currentUser);
+        startCooldown(RESEND_WAIT_S);
+        authCode.focus();
       } catch (error) {
         console.error(error);
         accountStatus.textContent =
-          "Não foi possível solicitar o link: " + error.message;
+          "Não foi possível enviar o código: " + error.message;
       } finally {
-        button.disabled = false;
+        sendingCode = false;
+        if (!cooldownTimer) authButton.disabled = resendButton.disabled = false;
       }
+    }
+
+    async function verifyLoginCode() {
+      if (verifyingCode || !pendingEmail) return;
+
+      const token = authCode.value.replace(/\D/g, "");
+
+      if (token.length < 6) {
+        accountStatus.textContent = "Digite o código completo que chegou no e-mail.";
+        return;
+      }
+
+      verifyingCode = true;
+      verifyButton.disabled = true;
+      accountStatus.textContent = "Verificando código...";
+
+      try {
+        const { data, error } = await client.auth.verifyOtp({
+          email: pendingEmail,
+          token,
+          type: "email"
+        });
+        if (error) throw error;
+        if (!data.session) throw new Error("o servidor não devolveu uma sessão");
+
+        savePending("");
+        authCode.value = "";
+        updateAuthUI(data.session.user);
+      } catch (error) {
+        console.error(error);
+        accountStatus.textContent =
+          "Código inválido ou expirado: " + error.message;
+      } finally {
+        verifyingCode = false;
+        verifyButton.disabled = false;
+      }
+    }
+
+    function changeEmail() {
+      savePending("");
+      clearInterval(cooldownTimer);
+      cooldownTimer = null;
+      authButton.disabled = resendButton.disabled = false;
+      resendButton.textContent = "REENVIAR CÓDIGO";
+      authCode.value = "";
+      updateAuthUI(null);
+      authEmail.focus();
     }
 
     function updateAuthUI(user) {
       currentUser = user || null;
-      document.getElementById("authButton").style.display =
-        currentUser ? "none" : "block";
-      authEmail.style.display = currentUser ? "none" : "block";
+      if (currentUser && pendingEmail) savePending("");
+
+      const askEmail = !currentUser && !pendingEmail;
+      authButton.style.display = askEmail ? "block" : "none";
+      authEmail.style.display = askEmail ? "block" : "none";
+      document.getElementById("codeStep").style.display =
+        !currentUser && pendingEmail ? "block" : "none";
       document.getElementById("signOutButton").style.display =
         currentUser ? "block" : "none";
 
       accountStatus.textContent = currentUser
         ? "Conectado como " + currentUser.email + "."
-        : "Não conectado.";
+        : pendingEmail
+          ? "Digite o código enviado para " + pendingEmail + ". Confira também o Spam."
+          : "Não conectado.";
 
       document.getElementById("createButton").textContent = currentUser
         ? "CRIAR MINHA SALA"
@@ -418,13 +531,23 @@
       }
     );
 
+    authEmail.addEventListener("keydown", event => {
+      if (event.key === "Enter") sendLoginCode();
+    });
+    authCode.addEventListener("keydown", event => {
+      if (event.key === "Enter") verifyLoginCode();
+    });
+
+    restorePending();
+    updateAuthUI(null);
+
     client.auth.onAuthStateChange((_event, session) => {
       updateAuthUI(session?.user || null);
     });
 
-    client.auth.getUser().then(({ data, error }) => {
+    client.auth.getSession().then(({ data, error }) => {
       if (error) throw error;
-      updateAuthUI(data.user || null);
+      updateAuthUI(data.session?.user || null);
     }).catch(error => {
       console.error(error);
       accountStatus.textContent =
