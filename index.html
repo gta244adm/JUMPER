@@ -34,6 +34,11 @@
     button:disabled { opacity:.6; cursor:wait; }
     #result { margin-top:15px; color:#c9b5ff;
       overflow-wrap:anywhere; text-align:center; }
+    #authPanel { margin: 18px 0; padding: 14px; border: 1px solid #40345d;
+      border-radius: 12px; background: #100d1b; }
+    #authPanel h2 { margin: 0 0 6px; font-size: 17px; color: #d8c7ff; }
+    #authInfo { color: #aaa4bd; font-size: 12px; line-height: 1.5; margin: 7px 0; }
+    #accountStatus { color: #c9b5ff; font-size: 12px; overflow-wrap: anywhere; margin-top: 9px; }
     #chat { display:none; margin-top:22px;
       border-top:1px solid #332653; padding-top:18px; }
     #chatHeader { color:#c9b5ff; text-align:center; margin-bottom:12px; }
@@ -64,6 +69,15 @@
   <main class="app">
     <div class="logo">JUMPER</div>
     <p class="subtitle">PRIVATE COMMUNICATION NETWORK</p>
+
+    <section id="authPanel">
+      <h2>Conta JUMPER</h2>
+      <div id="authInfo">Entre com seu e-mail para criar e recuperar suas próprias salas. Os participantes ainda podem entrar usando o código da sala.</div>
+      <input id="authEmail" type="email" autocomplete="email" placeholder="Seu e-mail">
+      <button id="authButton" onclick="sendLoginLink()">ENVIAR LINK DE ACESSO</button>
+      <button id="signOutButton" class="secondary" onclick="signOut()" style="display:none">SAIR DA CONTA</button>
+      <div id="accountStatus" role="status">Não conectado.</div>
+    </section>
 
     <section id="entry">
       <input id="userName" maxlength="30" placeholder="Seu nome">
@@ -104,7 +118,10 @@
     const messagesBox = document.getElementById("messages");
     const chat = document.getElementById("chat");
     const entry = document.getElementById("entry");
+    const authEmail = document.getElementById("authEmail");
+    const accountStatus = document.getElementById("accountStatus");
 
+    let currentUser = null;
     let currentRoom = "";
     let currentName = "";
     let refreshTimer = null;
@@ -116,11 +133,63 @@
       document.getElementById("joinButton").disabled = loading;
     }
 
-    async function createRoom() {
-      setLoading(true);
-      result.textContent = "Criando sala...";
+    async function sendLoginLink() {
+      const email = authEmail.value.trim();
+      if (!email || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+        accountStatus.textContent = "Digite um endereço de e-mail válido.";
+        return;
+      }
+      const button = document.getElementById("authButton");
+      button.disabled = true;
+      accountStatus.textContent = "Enviando link de acesso...";
       try {
-        const { data, error } = await client.rpc("create_room");
+        const redirectTo = window.location.href.split("#")[0];
+        const { error } = await client.auth.signInWithOtp({
+          email,
+          options: { emailRedirectTo: redirectTo }
+        });
+        if (error) throw error;
+        accountStatus.textContent = "Se o endereço estiver autorizado, o Supabase enviará um link. Confira a caixa de entrada, Spam e Promoções.";
+      } catch (error) {
+        console.error(error);
+        accountStatus.textContent = "Não foi possível solicitar o link: " + error.message;
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    function updateAuthUI(user) {
+      currentUser = user || null;
+      document.getElementById("authButton").style.display = currentUser ? "none" : "block";
+      authEmail.style.display = currentUser ? "none" : "block";
+      document.getElementById("signOutButton").style.display = currentUser ? "block" : "none";
+      accountStatus.textContent = currentUser
+        ? "Conectado como " + currentUser.email + "."
+        : "Não conectado.";
+      document.getElementById("createButton").textContent = currentUser
+        ? "CRIAR MINHA SALA"
+        : "ENTRE PARA CRIAR UMA SALA";
+    }
+
+    async function signOut() {
+      const { error } = await client.auth.signOut();
+      if (error) {
+        accountStatus.textContent = "Erro ao sair: " + error.message;
+        return;
+      }
+      updateAuthUI(null);
+    }
+
+    async function createRoom() {
+      if (!currentUser) {
+        result.textContent = "Entre com seu e-mail antes de criar uma sala.";
+        authEmail.focus();
+        return;
+      }
+      setLoading(true);
+      result.textContent = "Criando sua sala...";
+      try {
+        const { data, error } = await client.rpc("create_owned_room");
         if (error) throw error;
         roomInput.value = data;
         result.textContent = "Sala criada! Código: " + data;
@@ -277,6 +346,17 @@
 
     document.getElementById("messageInput").addEventListener("keydown", event => {
       if (event.key === "Enter") sendMessage();
+    });
+
+    client.auth.onAuthStateChange((_event, session) => {
+      updateAuthUI(session?.user || null);
+    });
+    client.auth.getUser().then(({ data, error }) => {
+      if (error) throw error;
+      updateAuthUI(data.user || null);
+    }).catch(error => {
+      console.error(error);
+      accountStatus.textContent = "Não foi possível verificar a conta. Atualize a página.";
     });
   </script>
 </body>
