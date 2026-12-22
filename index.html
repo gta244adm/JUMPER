@@ -1,5 +1,4 @@
 
-
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -7,8 +6,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#090812">
   <title>JUMPER — Private Network</title>
+
   <style>
     * { box-sizing: border-box; }
+
     body {
       margin: 0;
       min-height: 100vh;
@@ -18,6 +19,7 @@
       display: grid;
       place-items: center;
     }
+
     .app {
       width: min(440px, 92%);
       padding: 32px 24px;
@@ -27,13 +29,16 @@
       text-align: center;
       box-shadow: 0 15px 60px #0008;
     }
+
     .logo {
       font-size: 38px;
       font-weight: 900;
       letter-spacing: 5px;
       color: #ad83ff;
     }
+
     .subtitle { color: #aaa4bd; margin-bottom: 28px; }
+
     input, button {
       width: 100%;
       padding: 15px;
@@ -41,12 +46,14 @@
       border-radius: 10px;
       font-size: 15px;
     }
+
     input {
       background: #0d0b17;
       border: 1px solid #40345d;
       color: white;
       outline: none;
     }
+
     button {
       border: 0;
       background: #874bfa;
@@ -54,48 +61,125 @@
       font-weight: bold;
       cursor: pointer;
     }
+
     button.secondary { background: #29233b; }
-    button:hover { filter: brightness(1.15); }
+    button:disabled { opacity: .6; cursor: wait; }
+
     #result {
       margin-top: 22px;
       color: #c9b5ff;
       overflow-wrap: anywhere;
+      line-height: 1.5;
     }
-    footer { color: #777185; font-size: 12px; margin-top: 30px; }
+
+    footer {
+      color: #777185;
+      font-size: 12px;
+      margin-top: 30px;
+    }
   </style>
 </head>
+
 <body>
   <main class="app">
     <div class="logo">JUMPER</div>
     <p class="subtitle">PRIVATE COMMUNICATION NETWORK</p>
 
-    <input id="roomCode" placeholder="Digite o código da sala">
+    <input
+      id="roomCode"
+      placeholder="Digite o código da sala"
+      maxlength="8"
+      autocomplete="off"
+    >
 
-    <button onclick="joinRoom()">ENTRAR NA SALA</button>
-    <button class="secondary" onclick="createRoom()">CRIAR SALA PRIVADA</button>
+    <button id="joinButton" onclick="joinRoom()">
+      ENTRAR NA SALA
+    </button>
 
-    <div id="result"></div>
+    <button
+      id="createButton"
+      class="secondary"
+      onclick="createRoom()"
+    >
+      CRIAR SALA PRIVADA
+    </button>
+
+    <div id="result" role="status"></div>
 
     <footer>JUMPER NETWORK · PRIVATE ACCESS</footer>
   </main>
 
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
   <script>
-    function createRoom() {
-      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-      let code = "";
-      for (let i = 0; i < 8; i++) {
-        code += chars[Math.floor(Math.random() * chars.length)];
-      }
-      document.getElementById("roomCode").value = code;
-      document.getElementById("result").textContent =
-        "Código criado: " + code;
+    const SUPABASE_URL =
+      "https://sxbgffoeosqfqhfpqtoj.supabase.co";
+
+    const SUPABASE_KEY =
+      "sb_publishable_w3xEOmpOsK7252WiXZzjFg_a4AshUxF";
+
+    const client = window.supabase.createClient(
+      SUPABASE_URL,
+      SUPABASE_KEY
+    );
+
+    const result = document.getElementById("result");
+    const roomInput = document.getElementById("roomCode");
+    const createButton = document.getElementById("createButton");
+    const joinButton = document.getElementById("joinButton");
+
+    function setLoading(loading) {
+      createButton.disabled = loading;
+      joinButton.disabled = loading;
     }
 
-    function joinRoom() {
-      const code = document.getElementById("roomCode").value.trim();
-      document.getElementById("result").textContent = code
-        ? "Código informado: " + code + ". Servidor ainda não conectado."
-        : "Digite um código primeiro.";
+    async function createRoom() {
+      setLoading(true);
+      result.textContent = "Criando sala...";
+
+      try {
+        const { data, error } = await client.rpc("create_room");
+
+        if (error) throw error;
+
+        roomInput.value = data;
+        result.textContent = "Sala criada no servidor! Código: " + data;
+      } catch (error) {
+        console.error(error);
+        result.textContent = "Não foi possível criar a sala. Verifique a configuração do Supabase.";
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    async function joinRoom() {
+      const code = roomInput.value.trim().toUpperCase();
+
+      if (!code) {
+        result.textContent = "Digite um código primeiro.";
+        return;
+      }
+
+      setLoading(true);
+      result.textContent = "Procurando sala...";
+
+      try {
+        const { data, error } = await client.rpc("find_room", {
+          p_code: code
+        });
+
+        if (error) throw error;
+
+        result.textContent = data
+          ? "Sala encontrada! A próxima etapa será implementar o chat."
+          : "Sala não encontrada. Confira o código.";
+
+      } catch (error) {
+        console.error(error);
+        result.textContent = "Erro ao procurar sala. Verifique a conexão.";
+      } finally {
+        setLoading(false);
+      }
     }
   </script>
 </body>
