@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -38,7 +39,7 @@
       border-radius: 12px; background: #100d1b; }
     #authPanel h2 { margin: 0 0 6px; font-size: 17px; color: #d8c7ff; }
     #authInfo { color: #aaa4bd; font-size: 12px; line-height: 1.5; margin: 7px 0; }
-    #accountStatus { color: #c9b5ff; font-size: 12px; overflow-wrap: anywhere; margin-top: 9px; }
+    #accountStatus { color: #c9b5ff; font-size: 12px; overflow-wrap:anywhere; margin-top: 9px; }
     #chat { display:none; margin-top:22px;
       border-top:1px solid #332653; padding-top:18px; }
     #chatHeader { color:#c9b5ff; text-align:center; margin-bottom:12px; }
@@ -120,6 +121,8 @@
     const entry = document.getElementById("entry");
     const authEmail = document.getElementById("authEmail");
     const accountStatus = document.getElementById("accountStatus");
+    const SAVED_EMAIL_KEY = "jumper_last_login_email";
+    authEmail.value = localStorage.getItem(SAVED_EMAIL_KEY) || "";
 
     let currentUser = null;
     let currentRoom = "";
@@ -135,24 +138,32 @@
 
     async function sendLoginLink() {
       const email = authEmail.value.trim();
-      if (!email || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+      localStorage.setItem(SAVED_EMAIL_KEY, email);
+
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         accountStatus.textContent = "Digite um endereço de e-mail válido.";
         return;
       }
+
       const button = document.getElementById("authButton");
       button.disabled = true;
       accountStatus.textContent = "Enviando link de acesso...";
+
       try {
         const redirectTo = window.location.href.split("#")[0];
         const { error } = await client.auth.signInWithOtp({
           email,
           options: { emailRedirectTo: redirectTo }
         });
+
         if (error) throw error;
-        accountStatus.textContent = "Se o endereço estiver autorizado, o Supabase enviará um link. Confira a caixa de entrada, Spam e Promoções.";
+
+        accountStatus.textContent =
+          "Se o endereço estiver autorizado, o Supabase enviará um link. Confira a caixa de entrada, Spam e Promoções.";
       } catch (error) {
         console.error(error);
-        accountStatus.textContent = "Não foi possível solicitar o link: " + error.message;
+        accountStatus.textContent =
+          "Não foi possível solicitar o link: " + error.message;
       } finally {
         button.disabled = false;
       }
@@ -160,12 +171,16 @@
 
     function updateAuthUI(user) {
       currentUser = user || null;
-      document.getElementById("authButton").style.display = currentUser ? "none" : "block";
+      document.getElementById("authButton").style.display =
+        currentUser ? "none" : "block";
       authEmail.style.display = currentUser ? "none" : "block";
-      document.getElementById("signOutButton").style.display = currentUser ? "block" : "none";
+      document.getElementById("signOutButton").style.display =
+        currentUser ? "block" : "none";
+
       accountStatus.textContent = currentUser
         ? "Conectado como " + currentUser.email + "."
         : "Não conectado.";
+
       document.getElementById("createButton").textContent = currentUser
         ? "CRIAR MINHA SALA"
         : "ENTRE PARA CRIAR UMA SALA";
@@ -173,10 +188,12 @@
 
     async function signOut() {
       const { error } = await client.auth.signOut();
+
       if (error) {
         accountStatus.textContent = "Erro ao sair: " + error.message;
         return;
       }
+
       updateAuthUI(null);
     }
 
@@ -186,11 +203,14 @@
         authEmail.focus();
         return;
       }
+
       setLoading(true);
       result.textContent = "Criando sua sala...";
+
       try {
         const { data, error } = await client.rpc("create_owned_room");
         if (error) throw error;
+
         roomInput.value = data;
         result.textContent = "Sala criada! Código: " + data;
       } catch (error) {
@@ -204,15 +224,31 @@
     async function joinRoom() {
       const code = roomInput.value.trim().toUpperCase();
       const name = nameInput.value.trim();
-      if (!name) { result.textContent = "Digite seu nome."; return; }
-      if (!code) { result.textContent = "Digite o código da sala."; return; }
+
+      if (!name) {
+        result.textContent = "Digite seu nome.";
+        return;
+      }
+
+      if (!code) {
+        result.textContent = "Digite o código da sala.";
+        return;
+      }
 
       setLoading(true);
       result.textContent = "Procurando sala...";
+
       try {
-        const { data, error } = await client.rpc("find_room", { p_code: code });
+        const { data, error } = await client.rpc("find_room", {
+          p_code: code
+        });
+
         if (error) throw error;
-        if (!data) { result.textContent = "Sala não encontrada."; return; }
+
+        if (!data) {
+          result.textContent = "Sala não encontrada.";
+          return;
+        }
 
         currentRoom = code;
         currentName = name;
@@ -221,7 +257,10 @@
         entry.style.display = "none";
         result.textContent = "";
         chat.style.display = "block";
-        document.getElementById("chatHeader").textContent = "Sala: " + code + " · " + name;
+
+        document.getElementById("chatHeader").textContent =
+          "Sala: " + code + " · " + name;
+
         await loadMessages();
         refreshTimer = setInterval(loadMessages, 3000);
       } catch (error) {
@@ -234,17 +273,26 @@
 
     async function loadMessages() {
       if (!currentRoom) return;
+
       try {
         const { data, error } = await client.rpc(
-          "get_room_messages_with_replies", { p_code: currentRoom }
+          "get_room_messages_with_replies",
+          { p_code: currentRoom }
         );
+
         if (error) throw error;
 
         const messages = data || [];
-        const newestId = messages.length ? String(messages[messages.length - 1].id) : "";
+        const newestId = messages.length
+          ? String(messages[messages.length - 1].id)
+          : "";
+
         if (newestId === lastMessageId) return;
 
-        const wasNearBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 70;
+        const wasNearBottom =
+          messagesBox.scrollHeight - messagesBox.scrollTop -
+          messagesBox.clientHeight < 70;
+
         lastMessageId = newestId;
         messagesBox.replaceChildren();
 
@@ -255,10 +303,15 @@
           if (message.reply_to_id) {
             const quote = document.createElement("div");
             quote.className = "replyQuote";
+
             const quoteSender = document.createElement("strong");
-            quoteSender.textContent = message.reply_sender_name || "Mensagem original";
+            quoteSender.textContent =
+              message.reply_sender_name || "Mensagem original";
+
             const quoteBody = document.createElement("span");
-            quoteBody.textContent = message.reply_body || "Mensagem não disponível";
+            quoteBody.textContent =
+              message.reply_body || "Mensagem não disponível";
+
             quote.append(quoteSender, quoteBody);
             item.appendChild(quote);
           }
@@ -280,8 +333,12 @@
           messagesBox.appendChild(item);
         });
 
-        if (wasNearBottom) messagesBox.scrollTop = messagesBox.scrollHeight;
-        document.getElementById("chatStatus").textContent = "Mensagens atualizadas";
+        if (wasNearBottom) {
+          messagesBox.scrollTop = messagesBox.scrollHeight;
+        }
+
+        document.getElementById("chatStatus").textContent =
+          "Mensagens atualizadas";
       } catch (error) {
         console.error(error);
         document.getElementById("chatStatus").textContent =
@@ -291,8 +348,11 @@
 
     function startReply(message) {
       replyToId = Number(message.id);
+
       const preview = document.getElementById("replyTargetText");
-      preview.textContent = "Respondendo a " + message.sender_name + ": " + message.body;
+      preview.textContent =
+        "Respondendo a " + message.sender_name + ": " + message.body;
+
       document.getElementById("replyComposer").classList.add("active");
       document.getElementById("messageInput").focus();
     }
@@ -306,10 +366,12 @@
     async function sendMessage() {
       const input = document.getElementById("messageInput");
       const body = input.value.trim();
+
       if (!body || !currentRoom) return;
 
       const button = document.getElementById("sendButton");
       button.disabled = true;
+
       try {
         const { error } = await client.rpc("send_room_reply", {
           p_code: currentRoom,
@@ -317,6 +379,7 @@
           p_body: body,
           p_reply_to_id: replyToId
         });
+
         if (error) throw error;
 
         input.value = "";
@@ -333,7 +396,11 @@
     }
 
     function leaveRoom() {
-      if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
+      if (refreshTimer) {
+        clearInterval(refreshTimer);
+        refreshTimer = null;
+      }
+
       currentRoom = "";
       currentName = "";
       lastMessageId = "";
@@ -344,19 +411,24 @@
       result.textContent = "Você saiu da sala.";
     }
 
-    document.getElementById("messageInput").addEventListener("keydown", event => {
-      if (event.key === "Enter") sendMessage();
-    });
+    document.getElementById("messageInput").addEventListener(
+      "keydown",
+      event => {
+        if (event.key === "Enter") sendMessage();
+      }
+    );
 
     client.auth.onAuthStateChange((_event, session) => {
       updateAuthUI(session?.user || null);
     });
+
     client.auth.getUser().then(({ data, error }) => {
       if (error) throw error;
       updateAuthUI(data.user || null);
     }).catch(error => {
       console.error(error);
-      accountStatus.textContent = "Não foi possível verificar a conta. Atualize a página.";
+      accountStatus.textContent =
+        "Não foi possível verificar a conta. Atualize a página.";
     });
   </script>
 </body>
