@@ -102,6 +102,8 @@ sealed class MainForm : Form
             core.NewWindowRequested += (_, e) => { e.Handled = true; OpenOutside(e.Uri); };
             await core.AddScriptToExecuteOnDocumentCreatedAsync(
                 "if (navigator.serviceWorker) navigator.serviceWorker.getRegistration = async () => undefined;");
+            var build = typeof(MainForm).Assembly.GetName().Version!.Build;
+            await core.AddScriptToExecuteOnDocumentCreatedAsync($"window.PAGER_APP_VERSION = {build};");
             core.Navigate(site.AbsoluteUri);
         }
         catch (Exception error)

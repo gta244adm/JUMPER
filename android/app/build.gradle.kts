@@ -12,8 +12,8 @@ android {
         applicationId = "app.pager"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = System.getenv("BUILD_NUMBER")?.toInt() ?: 1
+        versionName = "1.0.$versionCode"
         buildConfigField("String", "PAGER_URL", "\"$pagerUrl\"")
     }
     buildFeatures { buildConfig = true }

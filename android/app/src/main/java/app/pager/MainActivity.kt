@@ -67,6 +67,7 @@ class MainActivity : Activity() {
     private var files: ValueCallback<Array<Uri>>? = null
 
     inner class Bridge {
+        @JavascriptInterface fun version(): Int = BuildConfig.VERSION_CODE
         @JavascriptInterface fun canNotify(): Boolean =
             getSystemService(NotificationManager::class.java).areNotificationsEnabled()
         @JavascriptInterface fun openNotificationSettings() = runOnUiThread {

@@ -2222,5 +2222,149 @@ if (window.PagerAndroid) {
   setInterval(() => { if (live && call?.mode !== "screen") stopNative(); }, 1000);
 }
 </script>
+<style>
+button{letter-spacing:.01em}
+.item{border:1px solid transparent}.item:hover{border-color:var(--line);transform:translateX(2px)}
+.authCard,.sheet{backdrop-filter:blur(18px)}
+.sheet{width:min(480px,100%)}
+.sheet h4{margin:8px 0 0;font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted)}
+.opt{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-radius:16px;background:var(--soft);border:1px solid var(--line);cursor:pointer}
+.opt select{width:auto;padding:7px 10px}
+.opt input[type=checkbox]{appearance:none;width:44px;height:26px;flex:none;padding:0;border-radius:20px;background:#8886;position:relative;cursor:pointer}
+.opt input[type=checkbox]::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s}
+.opt input[type=checkbox]:checked{background:var(--accent)}.opt input[type=checkbox]:checked::after{left:21px}
+.swatches{display:flex;gap:10px;flex-wrap:wrap}.swatches button{width:40px;height:40px;padding:0;border-radius:50%}.swatches button.on{outline:3px solid var(--text);outline-offset:2px}
+.banner{height:96px;border-radius:22px;background:var(--grad)}.banner+.avatar{margin:-66px auto 0;border:5px solid var(--side)}
+.count{float:right;font-size:11px}
+.still *{animation:none!important;transition:none!important}
+#update{position:fixed;inset:0;z-index:100;background:var(--bg);display:grid;place-content:center;justify-items:center;gap:14px;padding:28px;text-align:center}
+#update h2{margin:0;font:800 22px Unbounded,sans-serif}#update p{margin:0;max-width:340px;color:var(--muted)}
+#update a{background:var(--grad);color:#fff;border-radius:14px;padding:14px 26px;font-weight:800;text-decoration:none}
+</style>
+<script>
+// ---------------------------------------------------------------- versão do app (só dentro do APK e do EXE)
+const APP_KIND = window.PagerAndroid ? "apk" : window.chrome?.webview ? "exe" : null;
+const APP_VERSION = APP_KIND === "apk" ? (window.PagerAndroid.version?.() ?? 0) : APP_KIND === "exe" ? (window.PAGER_APP_VERSION ?? 0) : 0;
+const FIRST_VERSIONED = 5;   // primeira Release em que os apps informam a própria versão
+const DOWNLOADS = "https://github.com/gta244adm/PAGER/releases/latest/download/";
+
+async function latestRelease() {
+  const response = await fetch("https://api.github.com/repos/gta244adm/PAGER/releases/latest", { cache: "no-store" });
+  if (!response.ok) throw new Error("GitHub respondeu " + response.status);
+  return Number(/^exe-(\d+)$/.exec((await response.json()).tag_name)?.[1] || 0);
+}
+
+function requireUpdate() {
+  if ($("update")) return;
+  const cover = el("div"); cover.id = "update";
+  const link = el("a", "", "⬇️ Baixar atualização");
+  link.href = DOWNLOADS + (APP_KIND === "apk" ? "PAGER.apk" : "PAGER.exe"); link.target = "_blank"; link.rel = "noopener";
+  cover.append(el("h2", "", "Atualize o PAGER"), el("p", "", "Esta versão do app está desatualizada."), link,
+    el("p", "", APP_KIND === "apk"
+      ? "Depois de baixar, desinstale o PAGER atual e instale o novo."
+      : "Depois de baixar, feche o PAGER pelo ícone perto do relógio (Sair) e abra o arquivo novo."));
+  if (call) endCall();
+  document.body.append(cover);
+}
+
+async function checkUpdate(manual) {
+  if (!APP_KIND) return;
+  try {
+    const latest = await latestRelease();
+    if (latest >= FIRST_VERSIONED && APP_VERSION < latest) requireUpdate();
+    else if (manual) toast("Você está na versão mais recente.");
+  } catch (error) { console.warn(error); if (manual) toast("Não deu para verificar agora."); }
+}
+checkUpdate(); setInterval(checkUpdate, 30 * 60000);
+
+// ---------------------------------------------------------------- configurações
+const baseNotify = notify;
+notify = (title, body) => prefs.hidePreview ? baseNotify("PAGER", "Nova mensagem") : baseNotify(title, body);
+const styleApply = apply;
+apply = () => { styleApply(); document.documentElement.classList.toggle("still", !!prefs.still); };
+
+const heading = text => el("h4", "", text);
+function option(label, control) {
+  const row = el("label", "opt");
+  row.append(el("span", "", label), control);
+  return row;
+}
+function check(label, value, change) {
+  const box = el("input"); box.type = "checkbox"; box.checked = !!value;
+  box.onchange = () => change(box.checked);
+  return option(label, box);
+}
+const pref = (label, key) => check(label, prefs[key], on => { prefs[key] = on; apply(); });
+function choice(label, names, key) {
+  const list = el("select");
+  names.forEach((name, i) => { const item = el("option", "", name); item.value = i; list.append(item); });
+  list.value = Number(prefs[key]);
+  list.onchange = () => { prefs[key] = Number(list.value); apply(); };
+  return option(label, list);
+}
+
+function settings() {
+  const colors = el("div", "swatches");
+  COLORS.forEach((color, i) => {
+    const dot = button("", !prefs.custom && prefs.color === i ? "on" : "", () => { prefs.color = i; prefs.custom = ""; apply(); settings(); });
+    dot.style.background = color; dot.title = color; colors.append(dot);
+  });
+  const wide = (text, action, kind = "ghost") => button(text, kind, action);
+  openModal("Configurações",
+    heading("Conta"),
+    wide("👤 Editar meu perfil", editProfile),
+    heading("Aparência"), colors,
+    choice("Tema", ["Escuro", "Claro"], "theme"),
+    choice("Tamanho da letra", ["Pequena", "Média", "Grande"], "font"),
+    choice("Fundo da conversa", ["Liso", "Pontos", "Degradê"], "wall"),
+    pref("Modo compacto", "compact"), pref("Bolhas quadradas", "square"), pref("Bolhas largas", "wide"),
+    pref("Alto contraste", "contrast"), pref("Fonte de terminal", "mono"), pref("Desligar animações", "still"),
+    heading("Notificações e sons"),
+    wide("🔔 Ativar notificações", enableNotifications),
+    pref("Esconder o conteúdo nas notificações", "hidePreview"),
+    check("Sons", soundOn, on => { if (on !== soundOn) toggleSound(); }),
+    heading("Conversas e chamadas"),
+    pref("Mostrar só não lidas", "unread"), pref("Modo foco (Alt+Z)", "zen"), pref("Espaço para falar", "ptt"),
+    wide("⭐ Mensagens salvas", () => openModal("Salvas", ...prefs.saved.map(t => el("div", "card body", t)),
+      wide("Limpar", () => { prefs.saved = []; save(); closeModal(); }, "danger"))),
+    heading("Privacidade"),
+    pref("Borrar mensagens até tocar", "blur"),
+    wide("🔒 Criar ou tirar PIN da tela", () => { const value = prompt("Novo PIN (vazio remove)"); if (value !== null) { prefs.pin = value.trim(); save(); toast(prefs.pin ? "PIN salvo." : "PIN removido."); } }),
+    wide("♻️ Desbloquear todos e limpar apelidos", () => { prefs.blocked = []; prefs.nicks = {}; rerender(); toast("Pronto."); }),
+    heading("App"),
+    el("div", "muted", APP_KIND ? (APP_KIND === "apk" ? "Android" : "Windows") + " · versão " + (APP_VERSION || "antiga") : "Versão web"),
+    ...(APP_KIND ? [wide("🔄 Procurar atualização", () => checkUpdate(true))] : []),
+    wide("⏻ Sair da conta", () => { closeModal(); signOut(); }, "danger"));
+}
+const oldMenu = [...document.querySelectorAll(".actions button")].find(b => b.textContent.includes("Personalizar"));
+oldMenu.replaceWith(button("⚙️ Configurações", "ghost", settings));
+
+// ---------------------------------------------------------------- perfil
+const STATUS_IDEAS = ["🟢 Disponível", "💼 Trabalhando", "📚 Estudando", "🎮 Jogando", "😴 Dormindo", "⛔ Ocupado"];
+const baseEdit = editProfile;
+editProfile = () => {
+  baseEdit();
+  if (!me?.full) return;
+  const sheet = $("sheet"), banner = el("div", "banner"), preview = sheet.querySelector(".avatar.lg");
+  sheet.insertBefore(banner, preview);
+  for (const input of sheet.querySelectorAll("input:not([type=file]), textarea")) {
+    const count = el("span", "count");
+    const draw = () => count.textContent = input.value.length + "/" + input.maxLength;
+    input.previousElementSibling.append(count); input.addEventListener("input", draw); draw();
+  }
+  const status = sheet.querySelectorAll("input:not([type=file])")[2], chips = el("div", "member");
+  for (const idea of STATUS_IDEAS) chips.append(button(idea, "ghost", () => { status.value = idea; status.dispatchEvent(new Event("input")); }));
+  status.parentNode.append(chips);
+  if (me.username) sheet.append(button("📋 Copiar meu @usuário", "ghost", () => copy("@" + me.username)));
+};
+const baseProfile = showProfile;
+showProfile = async (id, username) => {
+  await baseProfile(id, username);
+  const sheet = $("sheet"), preview = sheet.querySelector(".avatar.lg");
+  if (preview && !sheet.querySelector(".banner")) sheet.insertBefore(el("div", "banner"), preview);
+};
+if (me) renderMe();
+apply();
+</script>
 </body>
 </html>
