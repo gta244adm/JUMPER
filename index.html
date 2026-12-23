@@ -80,6 +80,11 @@
     .tile.novideo video { height:0; }
     .tile label { display:block; padding:8px; font-size:12px; color:#c9b5ff; }
     .photo { display:block; max-width:100%; border-radius:8px; margin-top:6px; }
+    #composer { position:sticky; bottom:0; z-index:5; background:#151322; padding:2px 0 8px; }
+    #composer .replyComposer { margin-top:6px; }
+    #composer .row > button { min-width:0; }
+    #composer .row > #imageButton { flex:0 0 64px; }
+    .tile { min-height:0; }
     footer { color:#777185; font-size:12px; text-align:center; margin-top:25px; }
   </style>
 </head>
@@ -140,15 +145,18 @@
       <div id="messages" aria-live="polite"></div>
       <div id="chatStatus">Conectando...</div>
 
-      <div id="replyComposer" class="replyComposer">
-        <div class="quoteText" id="replyTargetText"></div>
-        <button class="secondary small" onclick="cancelReply()">CANCELAR RESPOSTA</button>
+      <div id="composer">
+        <div id="replyComposer" class="replyComposer">
+          <div class="quoteText" id="replyTargetText"></div>
+          <button class="secondary small" onclick="cancelReply()">CANCELAR RESPOSTA</button>
+        </div>
+        <input id="messageInput" maxlength="1000" placeholder="Digite sua mensagem">
+        <input id="imageInput" type="file" accept="image/*" hidden>
+        <div class="row">
+          <button id="imageButton" class="secondary" aria-label="Enviar imagem" onclick="document.getElementById('imageInput').click()">🖼️</button>
+          <button id="sendButton" onclick="sendMessage()">ENVIAR MENSAGEM</button>
+        </div>
       </div>
-
-      <input id="messageInput" maxlength="1000" placeholder="Digite sua mensagem">
-      <input id="imageInput" type="file" accept="image/*" hidden>
-      <button class="secondary" onclick="document.getElementById('imageInput').click()">🖼️ ENVIAR IMAGEM</button>
-      <button id="sendButton" onclick="sendMessage()">ENVIAR MENSAGEM</button>
       <button class="secondary" onclick="leaveRoom()">SAIR DA SALA</button>
     </section>
 
@@ -881,6 +889,9 @@
         lines.push(peer.name + ": " + peer.pc.connectionState + ", áudio recebido " +
           Math.round(received / 1024) + " KB" +
           (peer.audio.paused ? ", som parado" : ", som tocando"));
+        lines.push("  negociação " + peer.pc.signalingState +
+          (peer.pc.remoteDescription ? " com resposta" : " sem resposta") +
+          ", rotas enviadas " + peer.sent + ", recebidas " + peer.received);
       }
       if (call === active) $("callInfo").textContent = lines.join("\n");
     }
@@ -986,7 +997,7 @@
     function createPeer(active, info, offerer) {
       const pc = new RTCPeerConnection({ iceServers: active.ice });
       const peer = { pc, offerer, name: info.name, callId: info.call_id, candidates: [],
-        stream: new MediaStream(), tile: addTile(info.id, info.name, true),
+        stream: new MediaStream(), sent: 0, received: 0, tile: addTile(info.id, info.name, true),
         audio: document.createElement("audio") };
       // O som sai por um <audio> próprio: o quadro sem vídeo fica com altura zero.
       peer.audio.autoplay = true;
@@ -998,6 +1009,7 @@
       pc.onicecandidate = e => {
         if (!e.candidate) return;
         if (e.candidate.candidate.includes(" typ relay ")) active.relay = true;
+        peer.sent++;
         send({ candidate: e.candidate.toJSON() });
       };
       pc.ontrack = e => {
@@ -1059,6 +1071,7 @@
           }
           for (const c of peer.candidates.splice(0)) await pc.addIceCandidate(c);
         } else if (candidate) {
+          peer.received++;
           if (pc.remoteDescription) await pc.addIceCandidate(candidate);
           else peer.candidates.push(candidate);
         }
@@ -1146,7 +1159,9 @@
         };
         await setVideo(active, track, mode);
       } catch (error) {
-        $("callStatus").textContent = "Não foi possível abrir: " + error.message;
+        $("callStatus").textContent = error.name === "NotAllowedError"
+          ? "Permissão negada ou compartilhamento cancelado. Toque de novo e permita."
+          : "Não foi possível abrir: " + error.message;
       }
     }
 
