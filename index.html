@@ -5,7 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#090812">
-  <title>JUMPER — Private Network</title>
+  <title>PAGER — Private Network</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -85,11 +85,11 @@
 </head>
 <body>
   <main class="app">
-    <div class="logo">JUMPER</div>
+    <div class="logo">PAGER</div>
     <p class="subtitle">PRIVATE COMMUNICATION NETWORK</p>
 
     <section id="authPanel">
-      <h2>Conta JUMPER</h2>
+      <h2>Conta PAGER</h2>
       <div id="authInfo">Entre com seu e-mail para criar e recuperar suas próprias salas. Os participantes ainda podem entrar usando o código da sala.</div>
       <input id="authEmail" type="email" autocomplete="email" placeholder="Seu e-mail">
       <button id="authButton" onclick="sendLoginCode()">ENVIAR CÓDIGO</button>
@@ -152,7 +152,7 @@
       <button class="secondary" onclick="leaveRoom()">SAIR DA SALA</button>
     </section>
 
-    <footer>JUMPER NETWORK · PRIVATE ACCESS</footer>
+    <footer>PAGER NETWORK · PRIVATE ACCESS</footer>
   </main>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -790,7 +790,7 @@
       if (!call) {
         $("callButton").textContent = count
           ? "📞 ENTRAR NA CHAMADA (" + count + ")" : "📞 LIGAR PARA A SALA";
-        if (count && lastCallCount === 0) notify("JUMPER", "Chamada iniciada na sala.");
+        if (count && lastCallCount === 0) notify("PAGER", "Chamada iniciada na sala.");
       }
       lastCallCount = count;
     }
