@@ -5,7 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#090812">
-  <title>JUMPER â€” Private Network</title>
+  <title>JUMPER — Private Network</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -79,6 +79,7 @@
     .tile video { width:100%; display:block; max-height:240px; object-fit:contain; }
     .tile.novideo video { height:0; }
     .tile label { display:block; padding:8px; font-size:12px; color:#c9b5ff; }
+    .photo { display:block; max-width:100%; border-radius:8px; margin-top:6px; }
     footer { color:#777185; font-size:12px; text-align:center; margin-top:25px; }
   </style>
 </head>
@@ -89,22 +90,22 @@
 
     <section id="authPanel">
       <h2>Conta JUMPER</h2>
-      <div id="authInfo">Entre com seu e-mail para criar e recuperar suas prÃ³prias salas. Os participantes ainda podem entrar usando o cÃ³digo da sala.</div>
+      <div id="authInfo">Entre com seu e-mail para criar e recuperar suas próprias salas. Os participantes ainda podem entrar usando o código da sala.</div>
       <input id="authEmail" type="email" autocomplete="email" placeholder="Seu e-mail">
-      <button id="authButton" onclick="sendLoginCode()">ENVIAR CÃ“DIGO</button>
+      <button id="authButton" onclick="sendLoginCode()">ENVIAR CÓDIGO</button>
       <div id="codeStep" style="display:none">
-        <input id="authCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="CÃ³digo do e-mail">
-        <button id="verifyButton" onclick="verifyLoginCode()">CONFIRMAR CÃ“DIGO</button>
-        <button id="resendButton" class="secondary" onclick="sendLoginCode()">REENVIAR CÃ“DIGO</button>
+        <input id="authCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Código do e-mail">
+        <button id="verifyButton" onclick="verifyLoginCode()">CONFIRMAR CÓDIGO</button>
+        <button id="resendButton" class="secondary" onclick="sendLoginCode()">REENVIAR CÓDIGO</button>
         <button class="secondary" onclick="changeEmail()">TROCAR E-MAIL</button>
       </div>
       <button id="signOutButton" class="secondary" onclick="signOut()" style="display:none">SAIR DA CONTA</button>
-      <div id="accountStatus" role="status">NÃ£o conectado.</div>
+      <div id="accountStatus" role="status">Não conectado.</div>
     </section>
 
     <section id="entry">
       <input id="userName" maxlength="30" placeholder="Seu nome">
-      <input id="roomCode" maxlength="8" placeholder="CÃ³digo da sala" autocomplete="off">
+      <input id="roomCode" maxlength="8" placeholder="Código da sala" autocomplete="off">
       <button id="joinButton" onclick="joinRoom()">ENTRAR NA SALA</button>
       <button id="createButton" class="secondary" onclick="createRoom()">CRIAR SALA PRIVADA</button>
       <div id="myRooms" class="panel" hidden></div>
@@ -115,8 +116,8 @@
     <section id="chat">
       <div id="chatHeader"></div>
       <div class="row">
-        <button id="callButton" onclick="startCall()">ðŸ“ž ENTRAR NA CHAMADA</button>
-        <button id="notifyButton" class="secondary" onclick="enableNotifications()">ðŸ”” NOTIFICAÃ‡Ã•ES</button>
+        <button id="callButton" onclick="startCall()">📞 ENTRAR NA CHAMADA</button>
+        <button id="notifyButton" class="secondary" onclick="enableNotifications()">🔔 NOTIFICAÇÕES</button>
       </div>
       <div id="callPanel" class="panel" hidden>
         <div id="tiles"></div>
@@ -127,12 +128,13 @@
           <button id="handButton" class="secondary" onclick="toggleHand()"></button>
           <button onclick="endCall()">DESLIGAR</button>
         </div>
+        <button id="soundButton" onclick="unlockSound()" hidden>🔊 ATIVAR SOM</button>
         <div id="callStatus" role="status"></div>
       </div>
       <div id="ownerPanel" class="panel" hidden>
         <h3>Painel do dono</h3>
         <div id="members"></div>
-        <button class="secondary" onclick="changeCode()">TROCAR CÃ“DIGO DA SALA</button>
+        <button class="secondary" onclick="changeCode()">TROCAR CÓDIGO DA SALA</button>
       </div>
       <div id="messages" aria-live="polite"></div>
       <div id="chatStatus">Conectando...</div>
@@ -143,11 +145,13 @@
       </div>
 
       <input id="messageInput" maxlength="1000" placeholder="Digite sua mensagem">
+      <input id="imageInput" type="file" accept="image/*" hidden>
+      <button class="secondary" onclick="document.getElementById('imageInput').click()">🖼️ ENVIAR IMAGEM</button>
       <button id="sendButton" onclick="sendMessage()">ENVIAR MENSAGEM</button>
       <button class="secondary" onclick="leaveRoom()">SAIR DA SALA</button>
     </section>
 
-    <footer>JUMPER NETWORK Â· PRIVATE ACCESS</footer>
+    <footer>JUMPER NETWORK · PRIVATE ACCESS</footer>
   </main>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -223,7 +227,7 @@
         }
         resendButton.disabled = authButton.disabled = left > 0 || sendingCode;
         resendButton.textContent =
-          left > 0 ? "REENVIAR EM " + left + "s" : "REENVIAR CÃ“DIGO";
+          left > 0 ? "REENVIAR EM " + left + "s" : "REENVIAR CÓDIGO";
       };
       cooldownTimer = setInterval(tick, 1000);
       tick();
@@ -235,13 +239,13 @@
       const email = pendingEmail || authEmail.value.trim();
 
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        accountStatus.textContent = "Digite um endereÃ§o de e-mail vÃ¡lido.";
+        accountStatus.textContent = "Digite um endereço de e-mail válido.";
         return;
       }
 
       sendingCode = true;
       authButton.disabled = resendButton.disabled = true;
-      accountStatus.textContent = "Enviando cÃ³digo...";
+      accountStatus.textContent = "Enviando código...";
 
       try {
         localStorage.setItem(SAVED_EMAIL_KEY, email);
@@ -257,7 +261,7 @@
       } catch (error) {
         console.error(error);
         accountStatus.textContent =
-          "NÃ£o foi possÃ­vel enviar o cÃ³digo: " + error.message;
+          "Não foi possível enviar o código: " + error.message;
       } finally {
         sendingCode = false;
         if (!cooldownTimer) authButton.disabled = resendButton.disabled = false;
@@ -270,13 +274,13 @@
       const token = authCode.value.replace(/\D/g, "");
 
       if (token.length < 6) {
-        accountStatus.textContent = "Digite o cÃ³digo completo que chegou no e-mail.";
+        accountStatus.textContent = "Digite o código completo que chegou no e-mail.";
         return;
       }
 
       verifyingCode = true;
       verifyButton.disabled = true;
-      accountStatus.textContent = "Verificando cÃ³digo...";
+      accountStatus.textContent = "Verificando código...";
 
       try {
         const { data, error } = await client.auth.verifyOtp({
@@ -285,7 +289,7 @@
           type: "email"
         });
         if (error) throw error;
-        if (!data.session) throw new Error("o servidor nÃ£o devolveu uma sessÃ£o");
+        if (!data.session) throw new Error("o servidor não devolveu uma sessão");
 
         savePending("");
         authCode.value = "";
@@ -293,7 +297,7 @@
       } catch (error) {
         console.error(error);
         accountStatus.textContent =
-          "CÃ³digo invÃ¡lido ou expirado: " + error.message;
+          "Código inválido ou expirado: " + error.message;
       } finally {
         verifyingCode = false;
         verifyButton.disabled = false;
@@ -305,7 +309,7 @@
       clearInterval(cooldownTimer);
       cooldownTimer = null;
       authButton.disabled = resendButton.disabled = false;
-      resendButton.textContent = "REENVIAR CÃ“DIGO";
+      resendButton.textContent = "REENVIAR CÓDIGO";
       authCode.value = "";
       updateAuthUI(null);
       authEmail.focus();
@@ -326,8 +330,8 @@
       accountStatus.textContent = currentUser
         ? "Conectado como " + currentUser.email + "."
         : pendingEmail
-          ? "Digite o cÃ³digo enviado para " + pendingEmail + ". Confira tambÃ©m o Spam."
-          : "NÃ£o conectado.";
+          ? "Digite o código enviado para " + pendingEmail + ". Confira também o Spam."
+          : "Não conectado.";
 
       document.getElementById("createButton").textContent = currentUser
         ? "CRIAR MINHA SALA"
@@ -360,7 +364,7 @@
         if (error) throw error;
 
         roomInput.value = data;
-        result.textContent = "Sala criada! CÃ³digo: " + data;
+        result.textContent = "Sala criada! Código: " + data;
       } catch (error) {
         console.error(error);
         result.textContent = "Erro ao criar sala: " + error.message;
@@ -372,9 +376,11 @@
     const DEVICE_KEY = "jumper_device_id";
     const POLL_MS = 3000;
     const CALL_POLL_MS = 1500;
-    const ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
+    const STUN_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
+    const IMAGE_LIMIT = 280000;
+    const imageCache = new Map();
 
-    // session muda a cada entrada/saÃ­da: respostas de uma sala antiga sÃ£o descartadas.
+    // session muda a cada entrada/saída: respostas de uma sala antiga são descartadas.
     let session = 0;
     let pollTimer = null;
     let renderedMessages = "";
@@ -412,14 +418,14 @@
 
     const roomArgs = () => ({ p_code: currentRoom, p_device: getDeviceId() });
     const isExpelled = error =>
-      /banido|removido|Sala nÃ£o encontrada|Entre na sala/.test(error.message);
+      /banido|removido|Sala não encontrada|Entre na sala/.test(error.message);
 
     async function joinRoom() {
       const code = roomInput.value.trim().toUpperCase();
       const name = nameInput.value.trim();
 
       if (!name) { result.textContent = "Digite seu nome."; return; }
-      if (!code) { result.textContent = "Digite o cÃ³digo da sala."; return; }
+      if (!code) { result.textContent = "Digite o código da sala."; return; }
 
       setLoading(true);
       result.textContent = "Procurando sala...";
@@ -444,13 +450,14 @@
     }
 
     function showHeader() {
-      $("chatHeader").textContent = "Sala: " + currentRoom + " Â· " + currentName;
+      $("chatHeader").textContent = "Sala: " + currentRoom + " · " + currentName;
     }
 
     function resetRoomState() {
       session++;
       clearTimeout(pollTimer);
       renderedMessages = renderedMembers = "";
+      imageCache.clear();
       lastSeenId = lastCallCount = null;
       cancelReply();
       messagesBox.replaceChildren();
@@ -499,7 +506,7 @@
           const quoteSender = document.createElement("strong");
           quoteSender.textContent = message.reply_sender_name || "Mensagem original";
           const quoteBody = document.createElement("span");
-          quoteBody.textContent = message.reply_body || "Mensagem nÃ£o disponÃ­vel";
+          quoteBody.textContent = message.reply_body || "Mensagem não disponível";
           quote.append(quoteSender, quoteBody);
           item.appendChild(quote);
         }
@@ -511,7 +518,9 @@
         body.className = "messageText";
         body.textContent = message.body;
 
-        item.append(sender, body, smallButton("RESPONDER", () => startReply(message)));
+        item.append(sender, body);
+        if (message.has_image) item.appendChild(photo(message.id));
+        item.append(smallButton("RESPONDER", () => startReply(message)));
         messagesBox.appendChild(item);
       });
 
@@ -523,6 +532,76 @@
         notify(newest.sender_name, newest.body);
       }
       lastSeenId = Math.max(lastSeenId || 0, newest ? newest.id : 0);
+    }
+
+    function photo(id) {
+      const image = document.createElement("img");
+      image.className = "photo";
+      image.alt = "Imagem enviada";
+      const mine = session;
+      if (!imageCache.has(id)) {
+        const request = rpc("get_message_image", { ...roomArgs(), p_id: id });
+        imageCache.set(id, request);
+        request.catch(() => imageCache.delete(id));
+      }
+      imageCache.get(id).then(data => {
+        if (mine !== session || !data?.startsWith("data:image/jpeg;base64,")) return;
+        const atBottom = messagesBox.scrollHeight - messagesBox.scrollTop -
+          messagesBox.clientHeight < 70;
+        image.onload = () => {
+          if (atBottom) messagesBox.scrollTop = messagesBox.scrollHeight;
+        };
+        image.src = data;
+      }).catch(console.warn);
+      return image;
+    }
+
+    async function compressImage(file) {
+      const bitmap = await createImageBitmap(file);
+      let side = 1280;
+      let quality = 0.82;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        const context = canvas.getContext("2d");
+        context.fillStyle = "#fff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        const data = canvas.toDataURL("image/jpeg", quality);
+        if (data.length <= IMAGE_LIMIT) return data;
+        side = Math.round(side * 0.8);
+        quality = Math.max(0.5, quality - 0.08);
+      }
+      throw new Error("não consegui reduzir essa imagem");
+    }
+
+    async function sendImage(file) {
+      if (!file || !currentRoom || sending) return;
+      const mine = session;
+      const input = $("messageInput");
+      const typed = input.value;
+      const reply = replyToId;
+      sending = true;
+      $("chatStatus").textContent = "Enviando imagem...";
+      try {
+        const image = await compressImage(file);
+        if (mine !== session) return;
+        await rpc("send_member_image", { ...roomArgs(), p_body: typed.trim(),
+          p_image: image, p_reply_to_id: reply });
+        if (mine !== session) return;
+        if (input.value === typed) input.value = "";
+        if (replyToId === reply) cancelReply();
+        await pollRoom(mine);
+      } catch (error) {
+        console.error(error);
+        if (mine === session) {
+          $("chatStatus").textContent = "Não foi possível enviar a imagem: " + error.message;
+        }
+      } finally {
+        sending = false;
+      }
     }
 
     function smallButton(text, action) {
@@ -540,13 +619,13 @@
       renderedMembers = signature;
       $("members").replaceChildren();
 
-      if (!data.members.length) $("members").textContent = "NinguÃ©m mais entrou ainda.";
+      if (!data.members.length) $("members").textContent = "Ninguém mais entrou ainda.";
 
       data.members.forEach(member => {
         const row = document.createElement("div");
         row.className = "member";
         const label = document.createElement("span");
-        label.textContent = (member.banned ? "â›” " : member.online ? "ðŸŸ¢ " : "âšª ") +
+        label.textContent = (member.banned ? "⛔ " : member.online ? "🟢 " : "⚪ ") +
           member.name + (member.account ? " (conta)" : " (visitante)");
         row.appendChild(label);
 
@@ -574,7 +653,7 @@
     }
 
     async function changeCode() {
-      if (!confirm("Trocar o cÃ³digo? Todos os outros precisarÃ£o do cÃ³digo novo.")) return;
+      if (!confirm("Trocar o código? Todos os outros precisarão do código novo.")) return;
       try {
         await endCall();
         const code = await rpc("change_room_code", { p_code: currentRoom });
@@ -584,9 +663,9 @@
         showHeader();
         await pollRoom(session);
         await loadMyRooms();
-        alert("Novo cÃ³digo da sala: " + code);
+        alert("Novo código da sala: " + code);
       } catch (error) {
-        $("chatStatus").textContent = "Erro ao trocar o cÃ³digo: " + error.message;
+        $("chatStatus").textContent = "Erro ao trocar o código: " + error.message;
       }
     }
 
@@ -658,7 +737,7 @@
       } catch (error) {
         console.error(error);
         if (mine === session) {
-          $("chatStatus").textContent = "NÃ£o foi possÃ­vel enviar: " + error.message;
+          $("chatStatus").textContent = "Não foi possível enviar: " + error.message;
         }
       } finally {
         sending = false;
@@ -673,14 +752,14 @@
       currentName = "";
       chat.style.display = "none";
       entry.style.display = "block";
-      result.textContent = typeof reason === "string" ? reason : "VocÃª saiu da sala.";
+      result.textContent = typeof reason === "string" ? reason : "Você saiu da sala.";
     }
 
-    // ---- NotificaÃ§Ãµes (sÃ³ com a pÃ¡gina aberta) ----
+    // ---- Notificações (só com a página aberta) ----
 
     async function enableNotifications() {
       if (!("Notification" in window)) {
-        $("chatStatus").textContent = "Este navegador nÃ£o suporta notificaÃ§Ãµes.";
+        $("chatStatus").textContent = "Este navegador não suporta notificações.";
         return;
       }
       try {
@@ -690,7 +769,7 @@
       }
       const answer = await Notification.requestPermission();
       $("chatStatus").textContent = answer === "granted"
-        ? "NotificaÃ§Ãµes ativadas." : "NotificaÃ§Ãµes bloqueadas no navegador.";
+        ? "Notificações ativadas." : "Notificações bloqueadas no navegador.";
     }
 
     async function notify(title, body) {
@@ -709,41 +788,80 @@
     function watchCall(count) {
       if (!call) {
         $("callButton").textContent = count
-          ? "ðŸ“ž ENTRAR NA CHAMADA (" + count + ")" : "ðŸ“ž LIGAR PARA A SALA";
+          ? "📞 ENTRAR NA CHAMADA (" + count + ")" : "📞 LIGAR PARA A SALA";
         if (count && lastCallCount === 0) notify("JUMPER", "Chamada iniciada na sala.");
       }
       lastCallCount = count;
     }
 
-    // ---- Chamadas: WebRTC direto entre os participantes (atÃ© 6) ----
+    // ---- Chamadas: WebRTC direto entre os participantes (até 6) ----
 
     async function startCall() {
       if (call || startingCall || !currentRoom) return;
       if (!window.RTCPeerConnection || !navigator.mediaDevices) {
-        $("chatStatus").textContent = "Este navegador nÃ£o suporta chamadas.";
+        $("chatStatus").textContent = "Este navegador não suporta chamadas.";
         return;
       }
       startingCall = true;
       const mine = session;
-      let mic = null;
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mic = stream.getAudioTracks()[0];
-      } catch (error) {
-        console.warn(error);
-      }
+      const mic = await openMic();
+      const ice = await loadIceServers();
       startingCall = false;
       if (mine !== session) { mic?.stop(); return; }
 
-      call = { id: randomId(), mic, video: null, mode: "", hand: false,
+      call = { id: randomId(), mic, ice, video: null, mode: "", hand: false,
         peers: new Map(), out: [], ack: [], seen: new Set(), timer: null };
       $("callPanel").hidden = false;
       $("callButton").hidden = true;
       $("tiles").replaceChildren();
-      $("callStatus").textContent = mic ? "" : "Sem microfone: vocÃª sÃ³ vai ouvir.";
-      addTile("me", currentName + " (vocÃª)", true);
+      $("soundButton").hidden = true;
+      $("callStatus").textContent = (mic ? "" :
+        "Microfone bloqueado: libere nas permissões do site e toque em ATIVAR MIC. ") +
+        (ice.length > 1 ? "" : "Sem servidor TURN: redes móveis podem não conectar.");
+      addTile("me", currentName + " (você)", true);
       updateCallButtons();
       syncCall(call);
+    }
+
+    async function openMic() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia(
+          { audio: { echoCancellation: true, noiseSuppression: true } });
+        return stream.getAudioTracks()[0];
+      } catch (error) {
+        console.warn(error);
+        return null;
+      }
+    }
+
+    async function loadIceServers() {
+      try {
+        const address = await rpc("get_call_config", roomArgs());
+        if (!address) return STUN_SERVERS;
+        const url = new URL(address);
+        if (url.protocol !== "https:" || !url.hostname.endsWith(".metered.live")) {
+          return STUN_SERVERS;
+        }
+        const response = await fetch(url, { signal: AbortSignal.timeout(6000) });
+        const servers = await response.json();
+        if (!response.ok || !Array.isArray(servers)) throw new Error("resposta inválida");
+        return STUN_SERVERS.concat(servers);
+      } catch (error) {
+        console.warn(error);
+        return STUN_SERVERS;
+      }
+    }
+
+    function unlockSound() {
+      if (!call) return;
+      $("soundButton").hidden = true;
+      call.peers.forEach(peer => play(peer.audio));
+    }
+
+    function play(audio) {
+      audio.play().catch(error => {
+        if (error.name === "NotAllowedError") $("soundButton").hidden = false;
+      });
     }
 
     async function syncCall(active) {
@@ -786,8 +904,10 @@
         // O menor id faz a oferta; assim os dois lados nunca ofertam juntos.
         if (!peer) peer = createPeer(active, info, data.me < info.id);
         const tile = peer.tile;
-        tile.label.textContent = info.name + (info.mic ? " ðŸŽ¤" : " ðŸ”‡") +
-          (info.hand ? " âœ‹" : "");
+        const state = { connected: "", failed: " · falhou", disconnected: " · caiu" }
+          [peer.pc.connectionState] ?? " · conectando...";
+        tile.label.textContent = info.name + (info.mic ? " 🎤" : " 🔇") +
+          (info.hand ? " ✋" : "") + state;
         tile.box.classList.toggle("novideo", !info.video);
       });
     }
@@ -812,28 +932,33 @@
     }
 
     function createPeer(active, info, offerer) {
-      const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      const pc = new RTCPeerConnection({ iceServers: active.ice });
       const peer = { pc, offerer, callId: info.call_id, candidates: [],
-        stream: new MediaStream(), tile: addTile(info.id, info.name, false) };
+        stream: new MediaStream(), tile: addTile(info.id, info.name, true),
+        audio: document.createElement("audio") };
+      // O som sai por um <audio> próprio: o quadro sem vídeo fica com altura zero.
+      peer.audio.autoplay = true;
+      peer.tile.box.appendChild(peer.audio);
       active.peers.set(info.id, peer);
       const send = data => active.out.push({ to: info.id, to_call: peer.callId, data });
       peer.send = send;
 
       pc.onicecandidate = e => { if (e.candidate) send({ candidate: e.candidate.toJSON() }); };
       pc.ontrack = e => {
-        peer.stream.addTrack(e.track);
-        if (peer.tile.video.srcObject !== peer.stream) {
+        if (e.track.kind === "audio") {
+          peer.audio.srcObject = new MediaStream([e.track]);
+          play(peer.audio);
+        } else {
+          peer.stream.addTrack(e.track);
           peer.tile.video.srcObject = peer.stream;
+          peer.tile.video.play().catch(console.warn);
         }
-        peer.tile.video.play().catch(error => {
-          if (error.name !== "NotAllowedError") return;
-          $("callStatus").textContent = "Toque no quadro da pessoa para liberar o Ã¡udio.";
-        });
       };
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === "failed") {
           $("callStatus").textContent =
-            "Falha na conexÃ£o com " + info.name + " (a rede pode exigir servidor TURN).";
+            "Falha na conexão com " + info.name +
+            (active.ice.length > 1 ? "." : " (a rede precisa de um servidor TURN).");
           if (offerer) offer(peer, true);
         }
       };
@@ -896,17 +1021,38 @@
 
     function updateCallButtons() {
       if (!call) return;
-      $("micButton").textContent = !call.mic ? "SEM MICROFONE"
-        : call.mic.enabled ? "ðŸŽ¤ SILENCIAR" : "ðŸ”‡ ATIVAR MIC";
-      $("micButton").disabled = !call.mic;
-      $("camButton").textContent = call.mode === "camera" ? "DESLIGAR CÃ‚MERA" : "ðŸ“· CÃ‚MERA";
-      $("screenButton").textContent = call.mode === "screen" ? "PARAR TELA" : "ðŸ–¥ï¸ TELA";
-      $("screenButton").hidden = !navigator.mediaDevices.getDisplayMedia;
-      $("handButton").textContent = call.hand ? "BAIXAR MÃƒO" : "âœ‹ LEVANTAR MÃƒO";
+      $("micButton").textContent = !call.mic ? "🎤 ATIVAR MIC"
+        : call.mic.enabled ? "🎤 SILENCIAR" : "🔇 ATIVAR MIC";
+      $("camButton").textContent = call.mode === "camera" ? "DESLIGAR CÂMERA" : "📷 CÂMERA";
+      $("screenButton").textContent = call.mode === "screen" ? "PARAR TELA" : "🖥️ TELA";
+      // No Android a função pode existir e sempre falhar.
+      $("screenButton").hidden = !navigator.mediaDevices.getDisplayMedia ||
+        /Android/i.test(navigator.userAgent);
+      $("handButton").textContent = call.hand ? "BAIXAR MÃO" : "✋ LEVANTAR MÃO";
     }
 
-    function toggleMic() {
-      if (call?.mic) call.mic.enabled = !call.mic.enabled;
+    async function toggleMic() {
+      const active = call;
+      if (!active) return;
+      if (active.mic) {
+        active.mic.enabled = !active.mic.enabled;
+      } else {
+        const mic = await openMic();
+        if (call !== active || active.mic) { mic?.stop(); return; }
+        if (!mic) {
+          $("callStatus").textContent = "Microfone bloqueado nas permissões do navegador.";
+          return;
+        }
+        active.mic = mic;
+        for (const peer of active.peers.values()) {
+          for (const transceiver of peer.pc.getTransceivers()) {
+            if (transceiver.receiver.track.kind === "audio") {
+              await transceiver.sender.replaceTrack(mic).catch(console.warn);
+            }
+          }
+        }
+        $("callStatus").textContent = "";
+      }
       updateCallButtons();
     }
 
@@ -945,7 +1091,7 @@
         };
         await setVideo(active, track, mode);
       } catch (error) {
-        $("callStatus").textContent = "NÃ£o foi possÃ­vel abrir: " + error.message;
+        $("callStatus").textContent = "Não foi possível abrir: " + error.message;
       }
     }
 
@@ -970,6 +1116,10 @@
       }
     }
 
+    $("imageInput").addEventListener("change", event => {
+      sendImage(event.target.files[0]);
+      event.target.value = "";
+    });
     $("messageInput").addEventListener("keydown", event => {
       if (event.key === "Enter") sendMessage();
     });
@@ -994,7 +1144,7 @@
     }).catch(error => {
       console.error(error);
       accountStatus.textContent =
-        "NÃ£o foi possÃ­vel verificar a conta. Atualize a pÃ¡gina.";
+        "Não foi possível verificar a conta. Atualize a página.";
     });
   </script>
 </body>
