@@ -145,6 +145,20 @@ main:has(#messageInput:focus) #callPanel:not(.full){max-height:22dvh}
     <button id="guestButton" class="ghost">Entrar como visitante</button>
     <div class="muted">Visitantes começam no texto. O dono pode liberar chamadas, fotos e DM.</div>
     <div id="authStatus" role="status" class="muted"></div>
+    <a id="appDownload" class="muted" style="text-align:center" hidden></a>
+    <script>
+    (() => {
+      // Dentro do EXE ou do APK o botão não aparece.
+      if (window.chrome?.webview || window.PagerAndroid) return;
+      const ua = navigator.userAgent;
+      const file = /Android/i.test(ua) ? "PAGER.apk" : /Windows/i.test(ua) ? "PAGER.exe" : null;
+      if (!file) return;
+      const link = document.getElementById("appDownload");
+      link.href = "https://github.com/gta244adm/PAGER/releases/latest/download/" + file;
+      link.textContent = file.endsWith(".apk") ? "⬇️ Baixar app para Android" : "⬇️ Baixar app para Windows";
+      link.hidden = false;
+    })();
+    </script>
   </div>
 </section>
 
