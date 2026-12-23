@@ -130,6 +130,7 @@
         </div>
         <button id="soundButton" onclick="unlockSound()" hidden>🔊 ATIVAR SOM</button>
         <div id="callStatus" role="status"></div>
+        <div id="callInfo" style="margin-top:8px; font-size:12px; color:#aaa4bd; white-space:pre-line"></div>
       </div>
       <div id="ownerPanel" class="panel" hidden>
         <h3>Painel do dono</h3>
@@ -809,15 +810,15 @@
       startingCall = false;
       if (mine !== session) { mic?.stop(); return; }
 
-      call = { id: randomId(), mic, ice, video: null, mode: "", hand: false,
+      call = { id: randomId(), mic, ice, relay: false, started: Date.now(), video: null, mode: "", hand: false,
         peers: new Map(), out: [], ack: [], seen: new Set(), timer: null };
       $("callPanel").hidden = false;
       $("callButton").hidden = true;
       $("tiles").replaceChildren();
       $("soundButton").hidden = true;
-      $("callStatus").textContent = (mic ? "" :
-        "Microfone bloqueado: libere nas permissões do site e toque em ATIVAR MIC. ") +
-        (ice.length > 1 ? "" : "Sem servidor TURN: redes móveis podem não conectar.");
+      $("callStatus").textContent = mic ? "" :
+        "Microfone bloqueado: libere nas permissões do site e toque em ATIVAR MIC.";
+      $("callInfo").textContent = "";
       addTile("me", currentName + " (você)", true);
       updateCallButtons();
       syncCall(call);
@@ -834,13 +835,63 @@
       }
     }
 
+    // Retransmissor público do Open Relay (segredo publicado por eles). É a reserva
+    // para quando não há turn_url no banco; não há garantia de que responda.
+    async function publicRelay() {
+      try {
+        const username = String(Math.floor(Date.now() / 1000) + 12 * 3600);
+        const encoder = new TextEncoder();
+        const key = await crypto.subtle.importKey("raw",
+          encoder.encode("openrelayprojectsecret"),
+          { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+        const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(username));
+        const host = "staticauth.openrelay.metered.ca";
+        return STUN_SERVERS.concat({
+          urls: ["turn:" + host + ":80", "turn:" + host + ":443",
+            "turn:" + host + ":443?transport=tcp", "turns:" + host + ":443?transport=tcp"],
+          username,
+          credential: btoa(String.fromCharCode(...new Uint8Array(signature)))
+        });
+      } catch (error) {
+        console.warn(error);
+        return STUN_SERVERS;
+      }
+    }
+
+    async function updateCallInfo(active) {
+      const lines = [
+        "Seu microfone: " + (!active.mic ? "BLOQUEADO"
+          : active.mic.readyState !== "live" ? "PARADO"
+          : active.mic.enabled ? "ligado" : "silenciado"),
+        "Retransmissor: " + (active.relay ? "respondeu"
+          : !active.peers.size ? "ainda não testado"
+          : Date.now() - active.started < 10000 ? "testando..." : "sem resposta")
+      ];
+      for (const peer of active.peers.values()) {
+        let received = 0;
+        try {
+          (await peer.pc.getStats()).forEach(report => {
+            if (report.type === "inbound-rtp" && report.kind === "audio") {
+              received += report.bytesReceived || 0;
+            }
+          });
+        } catch (error) {
+          console.warn(error);
+        }
+        lines.push(peer.name + ": " + peer.pc.connectionState + ", áudio recebido " +
+          Math.round(received / 1024) + " KB" +
+          (peer.audio.paused ? ", som parado" : ", som tocando"));
+      }
+      if (call === active) $("callInfo").textContent = lines.join("\n");
+    }
+
     async function loadIceServers() {
       try {
         const address = await rpc("get_call_config", roomArgs());
-        if (!address) return STUN_SERVERS;
+        if (!address) return publicRelay();
         const url = new URL(address);
         if (url.protocol !== "https:" || !url.hostname.endsWith(".metered.live")) {
-          return STUN_SERVERS;
+          return publicRelay();
         }
         const response = await fetch(url, { signal: AbortSignal.timeout(6000) });
         const servers = await response.json();
@@ -848,7 +899,7 @@
         return STUN_SERVERS.concat(servers);
       } catch (error) {
         console.warn(error);
-        return STUN_SERVERS;
+        return publicRelay();
       }
     }
 
@@ -879,6 +930,7 @@
         active.out.splice(0, batch.length);
         active.ack.splice(0, acked.length);
         updatePeers(active, data);
+        updateCallInfo(active);
         for (const signal of data.signals) await handleSignal(active, signal);
       } catch (error) {
         if (call !== active) return;
@@ -933,7 +985,7 @@
 
     function createPeer(active, info, offerer) {
       const pc = new RTCPeerConnection({ iceServers: active.ice });
-      const peer = { pc, offerer, callId: info.call_id, candidates: [],
+      const peer = { pc, offerer, name: info.name, callId: info.call_id, candidates: [],
         stream: new MediaStream(), tile: addTile(info.id, info.name, true),
         audio: document.createElement("audio") };
       // O som sai por um <audio> próprio: o quadro sem vídeo fica com altura zero.
@@ -943,7 +995,11 @@
       const send = data => active.out.push({ to: info.id, to_call: peer.callId, data });
       peer.send = send;
 
-      pc.onicecandidate = e => { if (e.candidate) send({ candidate: e.candidate.toJSON() }); };
+      pc.onicecandidate = e => {
+        if (!e.candidate) return;
+        if (e.candidate.candidate.includes(" typ relay ")) active.relay = true;
+        send({ candidate: e.candidate.toJSON() });
+      };
       pc.ontrack = e => {
         if (e.track.kind === "audio") {
           peer.audio.srcObject = new MediaStream([e.track]);
@@ -957,8 +1013,7 @@
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === "failed") {
           $("callStatus").textContent =
-            "Falha na conexão com " + info.name +
-            (active.ice.length > 1 ? "." : " (a rede precisa de um servidor TURN).");
+            "Falha na conexão com " + info.name + ".";
           if (offerer) offer(peer, true);
         }
       };
