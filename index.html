@@ -1822,5 +1822,178 @@ const invite = new URLSearchParams(location.search).get("sala");
 if (invite) $("joinCode").value = invite.slice(0, 8).toUpperCase();
 apply();
 </script>
+<style>
+  .blur .bubble { filter:blur(6px); } .blur .bubble:hover, .blur .bubble:active { filter:none; }
+  .square .bubble, .square .item, .square button { border-radius:4px; }
+  .contrast { --line:#8b93c9; --muted:#d5d9f5; } .light.contrast { --line:#222; --muted:#222; }
+  .mono body { font-family:ui-monospace, Consolas, monospace; } .wide .bubble { max-width:94%; }
+  #lock { position:fixed; inset:0; z-index:99; background:var(--bg); display:grid; place-content:center; }
+  .panic body > * { visibility:hidden; } .panic body { background:#fff; }
+</style>
+<script>
+// ---------------------------------------------------------------- central 🚀
+for (const k of ["notes", "todo", "quick", "words", "blocked"]) prefs[k] ||= [];
+prefs.nicks ||= {};
+const ask = q => (prompt(q) || "").trim();
+const pick = list => list[Math.floor(Math.random() * list.length)];
+const show = (title, lines) => openModal(title, ...(lines.length ? lines : ["Nada aqui ainda."]).map(t => el("div", "card body", t)));
+const msgs = () => roomData?.messages || [];
+const people = () => (roomData?.members || []).filter(m => !m.banned).map(m => m.name);
+const options = q => ask(q).split(",").map(x => x.trim()).filter(Boolean);
+const rerender = () => { save(); if (room) { $("messages").replaceChildren(); pollRoom(session); } };
+async function send(text, target = room?.id) {
+  if (!target || !text) return;
+  try { await rpc("jp_send", { p_room: target, p_body: text.slice(0, 1000) }); if (room?.id === target) await pollRoom(session); }
+  catch (e) { fail(e); }
+}
+const later = (question, action) => {
+  const minutes = Number(ask(question));
+  if (!(minutes > 0 && minutes <= 1440)) return toast("Use de 1 a 1440 minutos.");
+  setTimeout(action, minutes * 60000); toast("Marcado. Deixe a página aberta.");
+};
+const listEditor = (title, key, use) => {
+  const input = field("Novo item (Enter)", "", 300), out = el("div", "stack");
+  const draw = () => out.replaceChildren(...prefs[key].map((text, i) => {
+    const line = el("div", "row"), main = button(text, "ghost grow", () => use?.(text));
+    line.append(main, button("✕", "icon", () => { prefs[key].splice(i, 1); save(); draw(); }));
+    return line;
+  }));
+  input.input.onkeydown = e => { const t = input.input.value.trim(); if (e.key === "Enter" && t) { prefs[key].push(t); input.input.value = ""; save(); draw(); } };
+  openModal(title, input.wrap, out); draw();
+};
+const toggle = key => () => { prefs[key] = !prefs[key]; apply(); toast(prefs[key] ? "Ligado." : "Desligado."); };
+const prevApply = apply;
+apply = () => {
+  prevApply();
+  for (const key of ["blur", "square", "contrast", "mono", "wide"]) document.documentElement.classList.toggle(key, !!prefs[key]);
+  if (prefs.custom) document.documentElement.style.setProperty("--accent", prefs.custom);
+  $("messages").style.backgroundImage = prefs.photo ? "url(" + prefs.photo + ")" : "";
+  $("messages").style.backgroundSize = prefs.photo ? "cover" : "";
+};
+const chooseFile = (accept, done, capture) => {
+  const input = el("input"); input.type = "file"; input.accept = accept; if (capture) input.capture = capture;
+  input.onchange = () => input.files[0] && Promise.resolve(done(input.files[0])).catch(fail); input.click();
+};
+
+let recorder = null;
+async function record() {
+  if (recorder) return recorder.stop();
+  if (!me.full) return toast("Precisa de acesso de confiável.");
+  try {
+    const target = room.id, stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const type = MediaRecorder.isTypeSupported("audio/webm") ? "webm" : "mp4", parts = [];
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = e => parts.push(e.data);
+    recorder.onstop = () => {
+      stream.getTracks().forEach(t => t.stop()); recorder = null;
+      if (room?.id === target) sendFile(new File(parts, "audio." + type, { type: "video/" + type }));
+    };
+    const current = recorder; current.start(); setTimeout(() => current.state === "recording" && current.stop(), 120000);
+    toast("🎙 Gravando. Escolha “Gravar áudio” de novo para enviar.");
+  } catch (e) { fail(e); }
+}
+function draw() {
+  if (!me.full) return toast("Precisa de acesso de confiável.");
+  const c = el("canvas"), color = el("input"); c.width = c.height = 600; c.style.cssText = "width:100%;touch-action:none;background:#fff;border-radius:12px";
+  color.type = "color"; const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, 600, 600); g.lineWidth = 5; g.lineCap = "round";
+  const at = e => { const r = c.getBoundingClientRect(); return [(e.clientX - r.left) * 600 / r.width, (e.clientY - r.top) * 600 / r.height]; };
+  c.onpointerdown = e => { c.setPointerCapture(e.pointerId); g.strokeStyle = color.value; g.beginPath(); g.moveTo(...at(e)); };
+  c.onpointermove = e => { if (e.buttons) { g.lineTo(...at(e)); g.stroke(); } };
+  openModal("Desenhar", color, c, button("Enviar", "", () => c.toBlob(b => { closeModal(); sendFile(new File([b], "d.png", { type: "image/png" })); })));
+}
+function lock() {
+  if ($("lock") || !prefs.pin) return;
+  const cover = el("div"), input = el("input"); cover.id = "lock"; input.type = "password"; input.placeholder = "PIN";
+  input.oninput = () => { if (input.value === prefs.pin) cover.remove(); };
+  cover.append(input); document.body.append(cover); input.focus();
+}
+const panic = () => { const on = document.documentElement.classList.toggle("panic"); document.title = on ? "Nova guia" : "PAGER"; if (on && call) endCall(); };
+
+// [nome, ação, precisa de conversa aberta]
+const IDEAS = [
+  ["🎲 Sortear alguém", () => send("🎯 Sorteado: " + pick(people())), 1],
+  ["👥 Dividir em 2 times", () => { const p = people().sort(() => Math.random() - .5); send("🔵 " + p.filter((_, i) => i % 2).join(", ") + "\n🔴 " + p.filter((_, i) => !(i % 2)).join(", ")); }, 1],
+  ["✂️ Pedra, papel, tesoura", () => send("Joguei " + pick(["🪨", "📄", "✂️"])), 1],
+  ["🎱 Bola 8", () => { const q = ask("Sua pergunta"); if (q) send("🎱 " + q + "\n" + pick(["Sim.", "Não.", "Talvez.", "Com certeza.", "Pergunte depois."])); }, 1],
+  ["🔢 Número aleatório", () => { const max = parseInt(ask("De 1 até quanto?"), 10); if (max > 1) send("🔢 " + (1 + Math.floor(Math.random() * max)) + " (1 a " + max + ")"); }, 1],
+  ["🎡 Roleta de opções", () => { const o = options("Opções separadas por vírgula"); if (o.length) send("🎡 Deu: " + pick(o)); }, 1],
+  ["📊 Montar enquete", () => { const q = ask("Pergunta"), o = options("Opções separadas por vírgula"); if (q && o.length > 1) send("📊 " + q + "\n" + o.map((x, i) => i + 1 + ") " + x).join("\n") + "\nResponda com o número."); }, 1],
+  ["📅 Contagem regressiva", () => { const d = new Date(ask("Data (AAAA-MM-DD)") + "T00:00"); if (!isNaN(d)) send("⏳ Faltam " + Math.ceil((d - Date.now()) / 864e5) + " dias para " + d.toLocaleDateString("pt-BR")); }, 1],
+  ["🕒 Agendar mensagem", () => { const target = room.id, text = ask("Mensagem"); if (text) later("Daqui a quantos minutos?", () => send(text, target)); }, 1],
+  ["🎙 Gravar áudio", record, 1],
+  ["🎨 Desenhar e enviar", draw, 1],
+  ["📸 Tirar foto e enviar", () => chooseFile("image/*", sendFile, "environment"), 1],
+  ["🗣 Ditar mensagem", () => { const S = window.SpeechRecognition || window.webkitSpeechRecognition; if (!S) return toast("Navegador sem ditado."); const r = new S(); r.lang = "pt-BR"; r.onresult = e => $("messageInput").value += e.results[0][0].transcript; r.onerror = e => toast("Ditado: " + e.error); r.start(); toast("Fale agora."); }, 1],
+  ["⚡ Respostas rápidas", () => listEditor("Respostas rápidas", "quick", t => { closeModal(); $("messageInput").value = t; }), 1],
+  ["🖼 Galeria da conversa", async () => { const list = msgs().filter(m => m.media_path); await signUrls(list.map(m => m.media_path)); openModal("Galeria", ...list.map(m => { const n = el(m.media_kind === "video" ? "video" : "img", "media"); n.controls = true; n.src = signedUrls.get(m.media_path)?.url || ""; return n; })); }, 1],
+  ["🔗 Links da conversa", () => show("Links", msgs().flatMap(m => m.body.match(/https?:\/\/\S+/g) || [])), 1],
+  ["🏆 Quem mais fala", () => { const n = {}; msgs().forEach(m => n[m.name] = (n[m.name] || 0) + 1); show("Ranking", Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => k + ": " + v)); }, 1],
+  ["☁️ Palavras mais usadas", () => { const n = {}; msgs().forEach(m => (m.body.toLowerCase().match(/\p{L}{4,}/gu) || []).forEach(w => n[w] = (n[w] || 0) + 1)); show("Palavras", Object.entries(n).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([k, v]) => k + ": " + v)); }, 1],
+  ["🧑 Ver mensagens de uma pessoa", () => { const q = ask("Nome").toLowerCase(); if (q) show("Mensagens", msgs().filter(m => m.name.toLowerCase().includes(q)).map(m => m.name + ": " + m.body)); }, 1],
+  ["⏫ Ir para o começo", () => { closeModal(); $("messages").scrollTop = 0; }, 1],
+  ["📨 Convidar pelo celular", () => { if (!roomData.code) return toast("DM não tem convite."); const url = location.origin + location.pathname + "?sala=" + roomData.code; navigator.share ? navigator.share({ url }).catch(() => {}) : copy(url); }, 1],
+  ["🔊 Volume da chamada", () => { const v = Number(ask("Volume de 0 a 100")); if (v >= 0 && v <= 100) call?.peers.forEach(p => p.audio.volume = v / 100); }],
+  ["🙉 Silenciar/ouvir a chamada", () => call?.peers.forEach(p => p.audio.muted = !p.audio.muted)],
+  ["🪟 Vídeo flutuante", () => { const v = [...document.querySelectorAll("#tiles video")].find(x => x.videoWidth); v?.requestPictureInPicture ? v.requestPictureInPicture().catch(fail) : toast("Nenhum vídeo disponível."); }],
+  ["⛶ Tela cheia", () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()],
+  ["📝 Bloco de notas", () => listEditor("Notas", "notes", copy)],
+  ["✅ Lista de tarefas", () => listEditor("Tarefas (✕ conclui)", "todo")],
+  ["⏰ Lembrete", () => { const t = ask("Lembrar de quê?"); if (t) later("Em quantos minutos?", () => { beep("ring"); toast("⏰ " + t); notify("Lembrete", t); }); }],
+  ["🍅 Foco de 25 minutos", () => { setTimeout(() => { beep("ring"); toast("🍅 Hora da pausa."); }, 15e5); toast("Foco iniciado."); }],
+  ["🧮 Calculadora", () => { const x = ask("Conta").replace(/,/g, "."); if (!/^[\d\s+\-*/().]+$/.test(x)) return; try { show("Resultado", [x + " = " + Function("return (" + x + ")")()]); } catch { toast("Conta inválida."); } }],
+  ["🔑 Gerar senha", () => copy(randomId().slice(0, 16))],
+  ["🔔 Palavras que me avisam", () => listEditor("Destacar palavras", "words")],
+  ["🌙 Não perturbe (liga/desliga)", () => { toggleSound(); toast(soundOn ? "Sons ligados." : "Sons desligados."); }],
+  ["✔️ Marcar tudo como lido", async () => { for (const r of rooms.filter(r => r.unread)) await rpc("jp_poll", { p_room: r.id, p_read: true }).catch(fail); pollList(); }],
+  ["🙈 Borrar mensagens até tocar", toggle("blur")],
+  ["🔒 Criar ou tirar PIN da tela", () => { prefs.pin = ask("Novo PIN (vazio remove)"); save(); lock(); }],
+  ["🚨 Botão de pânico (Alt+X)", () => { closeModal(); panic(); }],
+  ["🟦 Bolhas quadradas", toggle("square")],
+  ["◐ Alto contraste", toggle("contrast")],
+  ["⌨️ Fonte de terminal", toggle("mono")],
+  ["↔️ Bolhas largas", toggle("wide")],
+  ["🌈 Cor personalizada", () => { const c = el("input"); c.type = "color"; c.oninput = () => { prefs.custom = c.value; apply(); }; openModal("Sua cor", c, button("Voltar ao padrão", "ghost", () => { prefs.custom = ""; apply(); })); }],
+  ["🏞 Minha foto de fundo", () => chooseFile("image/*", async f => { const b = await toJpeg(f, 900, false), r = new FileReader(); r.onload = () => { prefs.photo = r.result; apply(); }; r.readAsDataURL(b); })],
+  ["🚫 Remover foto de fundo", () => { prefs.photo = ""; apply(); }],
+  ["💾 Backup das preferências", () => { const a = el("a"); a.download = "pager-prefs.json"; a.href = "data:application/json," + encodeURIComponent(JSON.stringify({ ...prefs, pin: "" })); a.click(); }],
+  ["♻️ Desbloquear todos e limpar apelidos", () => { prefs.blocked = []; prefs.nicks = {}; rerender(); }]
+];
+const central = () => {
+  const q = field("Buscar função", "", 40), out = el("div", "stack");
+  const draw = () => out.replaceChildren(...IDEAS.filter(i => i[0].toLowerCase().includes(q.input.value.toLowerCase()))
+    .map(([name, run, needs]) => button(name, "ghost", () => needs && !room ? toast("Abra uma conversa primeiro.") : run())));
+  q.input.oninput = draw; openModal("🚀 Central", q.wrap, out); draw();
+};
+$("createButton").parentNode.after(button("🚀 Central (Ctrl+P)", "", central));
+tool("🚀", "Central", central, $("chatHead"), $("infoButton"));
+
+const prevNode = messageNode;
+messageNode = message => {
+  const row = prevNode(message), mine = message.sender_id === me.id, nick = prefs.nicks[message.sender_id];
+  if (prefs.blocked.includes(message.sender_id)) row.style.display = "none";
+  if (nick && !mine) row.querySelector(".sender").firstChild.textContent = nick;
+  if (!mine && prefs.words.some(w => message.body.toLowerCase().includes(w.toLowerCase()))) row.classList.add("flash");
+  row.querySelector(".meta").prepend(button("Mais", "", () => {
+    const nodes = [
+      button("👍 Curtir respondendo", "ghost", () => { closeModal(); rpc("jp_send", { p_room: room.id, p_body: "👍", p_reply: message.id }).then(() => pollRoom(session), fail); }),
+      button("↪️ Encaminhar", "ghost", () => openModal("Encaminhar para", ...rooms.map(r => button(r.title, "ghost", () => { closeModal(); send("↪️ " + message.name + ": " + message.body, r.id); })))),
+      button("🔈 Ouvir", "ghost", () => { const u = new SpeechSynthesisUtterance(message.body); u.lang = "pt-BR"; speechSynthesis.cancel(); speechSynthesis.speak(u); }),
+      button("🌍 Traduzir (abre o Google)", "ghost", () => window.open("https://translate.google.com/?sl=auto&tl=pt&text=" + encodeURIComponent(message.body), "_blank", "noopener"))];
+    if (!mine) nodes.push(
+      button("🏷 Dar apelido", "ghost", () => { prefs.nicks[message.sender_id] = ask("Apelido (só você vê)"); closeModal(); rerender(); }),
+      button("🙅 Ocultar essa pessoa", "danger", () => { prefs.blocked.push(message.sender_id); closeModal(); rerender(); }));
+    openModal("Mensagem", ...nodes);
+  }));
+  return row;
+};
+addEventListener("keydown", e => {
+  if (!me || $("lock")) return;
+  if (e.ctrlKey && e.key.toLowerCase() === "p") { e.preventDefault(); central(); }
+  else if (e.altKey && e.code === "KeyX") panic();
+});
+document.addEventListener("visibilitychange", () => { if (document.hidden) lock(); });
+document.addEventListener("dblclick", () => { if (document.documentElement.classList.contains("panic")) panic(); });
+apply(); lock();
+</script>
 </body>
 </html>
