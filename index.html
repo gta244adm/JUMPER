@@ -1881,7 +1881,7 @@ async function record() {
   if (recorder) return recorder.stop();
   if (!me.full) return toast("Precisa de acesso de confiável.");
   try {
-    const target = room.id, stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const target = room.id, stream = await voiceStream(await navigator.mediaDevices.getUserMedia({ audio: true }));
     const type = MediaRecorder.isTypeSupported("audio/webm") ? "webm" : "mp4", parts = [];
     recorder = new MediaRecorder(stream);
     recorder.ondataavailable = e => parts.push(e.data);
@@ -2680,9 +2680,10 @@ sendFile = async file => {
 };
 
 // ---------------------------------------------------------------- novidades (uma vez por versão)
-const NEWS = "8", NEWS_KEY = "pager_news";
+const NEWS = "9", NEWS_KEY = "pager_news";
 function showNews() {
   openModal("Novidades", ...[
+    "🎭 Modificador de voz nas chamadas e nas mensagens de voz",
     "🎤 Mensagem de voz no botão ao lado de enviar",
     "👉 Deslize uma mensagem para responder",
     "🌙 Horário silencioso nas Configurações",
@@ -2702,6 +2703,171 @@ enter = async session => {
 };
 const settingsBeforeNews = settings;
 settings = () => { settingsBeforeNews(); $("sheet").append(button("✨ Ver novidades", "ghost", showNews)); };
+document.querySelectorAll(".actions button").forEach(b => { if (b.textContent.includes("Configurações")) b.replaceWith(button("⚙️ Configurações", "ghost", settings)); });
+</script>
+<script>
+// ---------------------------------------------------------------- modificador de voz
+const VOICES = { "": "Normal", deep: "Grave", high: "Fininha", monster: "Monstro", robot: "Robô", radio: "Rádio", echo: "Eco" };
+
+// Muda o tom sem mudar a velocidade: duas leituras atrasadas com transição cruzada.
+const PITCH_WORKLET = `
+registerProcessor("pager-pitch", class extends AudioWorkletProcessor {
+  constructor(options) {
+    super();
+    this.ratio = options.processorOptions.ratio;
+    this.buffer = new Float32Array(8192);
+    this.write = 0;
+    this.phase = 0;
+  }
+  process(inputs, outputs) {
+    const input = inputs[0][0], output = outputs[0], size = this.buffer.length, span = 2048;
+    for (let n = 0; n < output[0].length; n++) {
+      this.buffer[this.write] = input ? input[n] : 0;
+      this.phase = (this.phase + (1 - this.ratio) / span + 1) % 1;
+      let sample = 0;
+      for (const offset of [0, .5]) {
+        const phase = (this.phase + offset) % 1;
+        const at = (this.write - phase * span - 2 + size) % size, index = Math.floor(at), part = at - index;
+        const value = this.buffer[index] * (1 - part) + this.buffer[(index + 1) % size] * part;
+        sample += value * Math.sin(Math.PI * phase) ** 2;
+      }
+      for (const channel of output) channel[n] = sample;
+      this.write = (this.write + 1) % size;
+    }
+    return true;
+  }
+});`;
+
+let voiceContext = null, voiceReady = null;
+async function voiceEngine() {
+  voiceContext ||= new AudioContext();
+  voiceReady ||= voiceContext.audioWorklet.addModule(URL.createObjectURL(new Blob([PITCH_WORKLET], { type: "text/javascript" })))
+    .catch(error => { voiceReady = null; throw error; });
+  await voiceReady;
+  await voiceContext.resume();
+  return voiceContext;
+}
+
+function voiceChain(context, source, kind, extra) {
+  const pitch = ratio => new AudioWorkletNode(context, "pager-pitch", { processorOptions: { ratio } });
+  const filter = (type, frequency) => { const node = context.createBiquadFilter(); node.type = type; node.frequency.value = frequency; return node; };
+  const oscillator = frequency => { const node = context.createOscillator(); node.frequency.value = frequency; node.start(); extra.push(node); return node; };
+  const series = (...nodes) => nodes.reduce((from, to) => (from.connect(to), to), source);
+  if (kind === "deep") return series(pitch(.72));
+  if (kind === "high") return series(pitch(1.5));
+  if (kind === "monster") {
+    const shaper = context.createWaveShaper();
+    shaper.curve = Float32Array.from({ length: 1024 }, (_, i) => Math.tanh((i / 511.5 - 1) * 4));
+    return series(pitch(.55), shaper, filter("lowpass", 2500));
+  }
+  if (kind === "robot") {
+    const ring = context.createGain();
+    ring.gain.value = 0;
+    oscillator(55).connect(ring.gain);
+    return series(ring);
+  }
+  if (kind === "radio") return series(filter("highpass", 500), filter("lowpass", 2800));
+  const mix = context.createGain(), delay = context.createDelay(), feedback = context.createGain();
+  delay.delayTime.value = .18;
+  feedback.gain.value = .4;
+  source.connect(mix);
+  source.connect(delay).connect(feedback).connect(delay);
+  delay.connect(mix);
+  extra.push(delay, feedback);
+  return mix;
+}
+
+// Devolve uma faixa com o efeito; a original fica em .raw para trocar de voz no meio da chamada.
+async function voiceTrack(raw) {
+  const kind = prefs.voice;
+  if (!raw || !kind || !VOICES[kind]) return raw;
+  try {
+    const context = await voiceEngine(), extra = [];
+    const source = context.createMediaStreamSource(new MediaStream([raw]));
+    const output = context.createMediaStreamDestination();
+    voiceChain(context, source, kind, extra).connect(output);
+    const track = output.stream.getAudioTracks()[0], stop = track.stop.bind(track);
+    track.release = () => { source.disconnect(); extra.forEach(node => { node.stop?.(); node.disconnect(); }); stop(); };
+    track.stop = () => { track.release(); raw.stop(); };
+    track.raw = raw;
+    return track;
+  } catch (error) {
+    console.warn(error);
+    toast("O efeito de voz não funcionou neste aparelho. Usando a voz normal.");
+    return raw;
+  }
+}
+async function voiceStream(stream) {
+  return new MediaStream([await voiceTrack(stream.getAudioTracks()[0])]);
+}
+
+const rawMic = openMic;
+openMic = async () => voiceTrack(await rawMic());
+
+async function changeVoice(kind) {
+  prefs.voice = kind;
+  save();
+  paintVoice();
+  const active = call, previous = active?.mic;
+  if (!previous) return;
+  const next = await voiceTrack(previous.raw || previous);
+  if (call !== active || active.mic !== previous) { next.release?.(); return; }
+  next.enabled = previous.enabled;
+  active.mic = next;
+  for (const peer of active.peers.values()) {
+    for (const transceiver of peer.pc.getTransceivers()) {
+      if (transceiver.receiver.track.kind === "audio") await transceiver.sender.replaceTrack(next).catch(console.warn);
+    }
+  }
+  if (previous !== next) previous.release?.();
+}
+
+let testingVoice = false;
+async function testVoice() {
+  if (testingVoice || call || recorder) return toast("Termine a chamada ou a gravação antes de testar.");
+  testingVoice = true;
+  try {
+    const stream = await voiceStream(await navigator.mediaDevices.getUserMedia({ audio: true }));
+    const take = new MediaRecorder(stream), parts = [];
+    take.ondataavailable = e => parts.push(e.data);
+    take.onstop = () => {
+      stream.getTracks().forEach(track => track.stop());
+      testingVoice = false;
+      const url = URL.createObjectURL(new Blob(parts, { type: take.mimeType }));
+      const player = new Audio(url);
+      player.onended = () => URL.revokeObjectURL(url);
+      player.play().catch(fail);
+      toast("▶️ Ouça como ficou.");
+    };
+    take.start();
+    setTimeout(() => take.stop(), 3000);
+    toast("🎙 Fale por 3 segundos…");
+  } catch (error) { testingVoice = false; fail(error); }
+}
+
+function voicePicker() {
+  const buttons = Object.entries(VOICES).map(([kind, name]) =>
+    button((prefs.voice || "") === kind ? "✅ " + name : name, "ghost", () => changeVoice(kind).then(voicePicker, fail)));
+  const list = el("div", "stack");
+  list.append(...buttons);
+  openModal("Modificador de voz", list, button("🎧 Testar minha voz", "", testVoice));
+}
+
+const voiceButton = button("", "ghost", voicePicker);
+voiceButton.id = "voiceButton";
+$("handButton").before(voiceButton);
+function paintVoice() {
+  voiceButton.textContent = "";
+  voiceButton.append(el("span", "", "🎭"), el("span", "", VOICES[prefs.voice || ""] || "Voz"));
+  voiceButton.classList.toggle("on", !!prefs.voice);
+}
+paintVoice();
+
+const settingsBeforeVoice = settings;
+settings = () => {
+  settingsBeforeVoice();
+  $("sheet").append(heading("Voz"), button("🎭 Modificador de voz: " + (VOICES[prefs.voice || ""] || "Normal"), "ghost", voicePicker));
+};
 document.querySelectorAll(".actions button").forEach(b => { if (b.textContent.includes("Configurações")) b.replaceWith(button("⚙️ Configurações", "ghost", settings)); });
 </script>
 </body>
