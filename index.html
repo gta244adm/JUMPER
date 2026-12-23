@@ -719,11 +719,11 @@ async function pollList() {
     const data = await rpc("jp_my_rooms");
     if (me?.id !== mine) return;
     for (const r of data) {
-      if (listLoaded && r.last_sender !== me.id && r.last_id > (lastIds.get(r.id) || 0) && !prefs.muted.includes(r.id)) {
+      if (listLoaded && r.last_sender !== me.id && r.last_id > (lastIds.get(r.id) || 0) && !prefs.muted.includes(r.id) && !prefs.blocked?.includes(r.last_sender)) {
         beep("message");
         notify(r.title, r.last || "");
       }
-      if (listLoaded && r.calls && !call && !!me.full && !rooms.find(old => old.id === r.id)?.calls) {
+      if (listLoaded && r.calls && !call && !!me.full && !prefs.muted.includes(r.id) && !rooms.find(old => old.id === r.id)?.calls) {
         ring();
         toast("📞 Chamada em " + r.title);
         notify(r.title, "Chamada iniciada");
@@ -1701,7 +1701,12 @@ messageNode = message => {
 const baseOpen = openRoom;
 openRoom = async id => { await baseOpen(id); if (room?.id === id) $("messageInput").value = prefs.drafts[id] || ""; };
 $("messageInput").addEventListener("input", e => {
-  e.target.value = e.target.value.replace(/:\)/g, "🙂").replace(/:D/g, "😄").replace(/<3/g, "❤️");
+  const typed = e.target.value, next = typed.replace(/:\)/g, "🙂").replace(/:D/g, "😄").replace(/<3/g, "❤️");
+  if (next !== typed) {
+    const caret = Math.max(0, next.length - (typed.length - e.target.selectionStart));
+    e.target.value = next;
+    e.target.setSelectionRange(caret, caret);
+  }
   if (room) { prefs.drafts[room.id] = e.target.value; save(); }
   const n = e.target.value.length; $("status").textContent = n > 800 ? n + "/1000" : "";
 });
@@ -1737,6 +1742,7 @@ tool("⋯", "Opções da conversa", () => {
     button("📌 Fixar / desafixar", "ghost", () => flip(prefs.pins, id)),
     button("🔕 Silenciar / reativar", "ghost", () => flip(prefs.muted, id)),
     button("⬇ Exportar conversa (.txt)", "ghost", () => {
+      if (window.PagerAndroid) return copy((roomData?.messages || []).map(m => m.name + ": " + m.body).join("\n"));
       const link = el("a"); link.download = "conversa.txt";
       link.href = URL.createObjectURL(new Blob([(roomData?.messages || []).map(m => "[" + new Date(m.created_at).toLocaleString("pt-BR") + "] " + m.name + ": " + m.body).join("\n")]));
       link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -1908,14 +1914,9 @@ const panic = () => { const on = document.documentElement.classList.toggle("pani
 const IDEAS = [
   ["🎲 Sortear alguém", () => send("🎯 Sorteado: " + pick(people())), 1],
   ["👥 Dividir em 2 times", () => { const p = people().sort(() => Math.random() - .5); send("🔵 " + p.filter((_, i) => i % 2).join(", ") + "\n🔴 " + p.filter((_, i) => !(i % 2)).join(", ")); }, 1],
-  ["✂️ Pedra, papel, tesoura", () => send("Joguei " + pick(["🪨", "📄", "✂️"])), 1],
-  ["🎱 Bola 8", () => { const q = ask("Sua pergunta"); if (q) send("🎱 " + q + "\n" + pick(["Sim.", "Não.", "Talvez.", "Com certeza.", "Pergunte depois."])); }, 1],
-  ["🔢 Número aleatório", () => { const max = parseInt(ask("De 1 até quanto?"), 10); if (max > 1) send("🔢 " + (1 + Math.floor(Math.random() * max)) + " (1 a " + max + ")"); }, 1],
   ["🎡 Roleta de opções", () => { const o = options("Opções separadas por vírgula"); if (o.length) send("🎡 Deu: " + pick(o)); }, 1],
   ["📊 Montar enquete", () => { const q = ask("Pergunta"), o = options("Opções separadas por vírgula"); if (q && o.length > 1) send("📊 " + q + "\n" + o.map((x, i) => i + 1 + ") " + x).join("\n") + "\nResponda com o número."); }, 1],
-  ["📅 Contagem regressiva", () => { const d = new Date(ask("Data (AAAA-MM-DD)") + "T00:00"); if (!isNaN(d)) send("⏳ Faltam " + Math.ceil((d - Date.now()) / 864e5) + " dias para " + d.toLocaleDateString("pt-BR")); }, 1],
   ["🕒 Agendar mensagem", () => { const target = room.id, text = ask("Mensagem"); if (text) later("Daqui a quantos minutos?", () => send(text, target)); }, 1],
-  ["🎙 Gravar áudio", record, 1],
   ["🎨 Desenhar e enviar", draw, 1],
   ["📸 Tirar foto e enviar", () => chooseFile("image/*", sendFile, "environment"), 1],
   ["🗣 Ditar mensagem", () => { const S = window.SpeechRecognition || window.webkitSpeechRecognition; if (!S) return toast("Navegador sem ditado."); const r = new S(); r.lang = "pt-BR"; r.onresult = e => $("messageInput").value += e.results[0][0].transcript; r.onerror = e => toast("Ditado: " + e.error); r.start(); toast("Fale agora."); }, 1],
@@ -1923,7 +1924,6 @@ const IDEAS = [
   ["🖼 Galeria da conversa", async () => { const list = msgs().filter(m => m.media_path); await signUrls(list.map(m => m.media_path)); openModal("Galeria", ...list.map(m => { const n = el(m.media_kind === "video" ? "video" : "img", "media"); n.controls = true; n.src = signedUrls.get(m.media_path)?.url || ""; return n; })); }, 1],
   ["🔗 Links da conversa", () => show("Links", msgs().flatMap(m => m.body.match(/https?:\/\/\S+/g) || [])), 1],
   ["🏆 Quem mais fala", () => { const n = {}; msgs().forEach(m => n[m.name] = (n[m.name] || 0) + 1); show("Ranking", Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => k + ": " + v)); }, 1],
-  ["☁️ Palavras mais usadas", () => { const n = {}; msgs().forEach(m => (m.body.toLowerCase().match(/\p{L}{4,}/gu) || []).forEach(w => n[w] = (n[w] || 0) + 1)); show("Palavras", Object.entries(n).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([k, v]) => k + ": " + v)); }, 1],
   ["🧑 Ver mensagens de uma pessoa", () => { const q = ask("Nome").toLowerCase(); if (q) show("Mensagens", msgs().filter(m => m.name.toLowerCase().includes(q)).map(m => m.name + ": " + m.body)); }, 1],
   ["⏫ Ir para o começo", () => { closeModal(); $("messages").scrollTop = 0; }, 1],
   ["📨 Convidar pelo celular", () => { if (!roomData.code) return toast("DM não tem convite."); const url = location.origin + location.pathname + "?sala=" + roomData.code; navigator.share ? navigator.share({ url }).catch(() => {}) : copy(url); }, 1],
@@ -1934,23 +1934,16 @@ const IDEAS = [
   ["📝 Bloco de notas", () => listEditor("Notas", "notes", copy)],
   ["✅ Lista de tarefas", () => listEditor("Tarefas (✕ conclui)", "todo")],
   ["⏰ Lembrete", () => { const t = ask("Lembrar de quê?"); if (t) later("Em quantos minutos?", () => { beep("ring"); toast("⏰ " + t); notify("Lembrete", t); }); }],
-  ["🍅 Foco de 25 minutos", () => { setTimeout(() => { beep("ring"); toast("🍅 Hora da pausa."); }, 15e5); toast("Foco iniciado."); }],
-  ["🧮 Calculadora", () => { const x = ask("Conta").replace(/,/g, "."); if (!/^[\d\s+\-*/().]+$/.test(x)) return; try { show("Resultado", [x + " = " + Function("return (" + x + ")")()]); } catch { toast("Conta inválida."); } }],
-  ["🔑 Gerar senha", () => copy(randomId().slice(0, 16))],
   ["🔔 Palavras que me avisam", () => listEditor("Destacar palavras", "words")],
-  ["🌙 Não perturbe (liga/desliga)", () => { toggleSound(); toast(soundOn ? "Sons ligados." : "Sons desligados."); }],
   ["✔️ Marcar tudo como lido", async () => { for (const r of rooms.filter(r => r.unread)) await rpc("jp_poll", { p_room: r.id, p_read: true }).catch(fail); pollList(); }],
   ["🙈 Borrar mensagens até tocar", toggle("blur")],
   ["🔒 Criar ou tirar PIN da tela", () => { prefs.pin = ask("Novo PIN (vazio remove)"); save(); lock(); }],
-  ["🚨 Botão de pânico (Alt+X)", () => { closeModal(); panic(); }],
   ["🟦 Bolhas quadradas", toggle("square")],
   ["◐ Alto contraste", toggle("contrast")],
-  ["⌨️ Fonte de terminal", toggle("mono")],
   ["↔️ Bolhas largas", toggle("wide")],
   ["🌈 Cor personalizada", () => { const c = el("input"); c.type = "color"; c.oninput = () => { prefs.custom = c.value; apply(); }; openModal("Sua cor", c, button("Voltar ao padrão", "ghost", () => { prefs.custom = ""; apply(); })); }],
   ["🏞 Minha foto de fundo", () => chooseFile("image/*", async f => { const b = await toJpeg(f, 900, false), r = new FileReader(); r.onload = () => { prefs.photo = r.result; apply(); }; r.readAsDataURL(b); })],
   ["🚫 Remover foto de fundo", () => { prefs.photo = ""; apply(); }],
-  ["💾 Backup das preferências", () => { const a = el("a"); a.download = "pager-prefs.json"; a.href = "data:application/json," + encodeURIComponent(JSON.stringify({ ...prefs, pin: "" })); a.click(); }],
   ["♻️ Desbloquear todos e limpar apelidos", () => { prefs.blocked = []; prefs.nicks = {}; rerender(); }]
 ];
 const central = () => {
@@ -1972,7 +1965,7 @@ messageNode = message => {
     const nodes = [
       button("👍 Curtir respondendo", "ghost", () => { closeModal(); rpc("jp_send", { p_room: room.id, p_body: "👍", p_reply: message.id }).then(() => pollRoom(session), fail); }),
       button("↪️ Encaminhar", "ghost", () => openModal("Encaminhar para", ...rooms.map(r => button(r.title, "ghost", () => { closeModal(); send("↪️ " + message.name + ": " + message.body, r.id); })))),
-      button("🔈 Ouvir", "ghost", () => { const u = new SpeechSynthesisUtterance(message.body); u.lang = "pt-BR"; speechSynthesis.cancel(); speechSynthesis.speak(u); }),
+      ...(window.speechSynthesis ? [button("🔈 Ouvir", "ghost", () => { const u = new SpeechSynthesisUtterance(message.body); u.lang = "pt-BR"; speechSynthesis.cancel(); speechSynthesis.speak(u); })] : []),
       button("🌍 Traduzir (abre o Google)", "ghost", () => window.open("https://translate.google.com/?sl=auto&tl=pt&text=" + encodeURIComponent(message.body), "_blank", "noopener"))];
     if (!mine) nodes.push(
       button("🏷 Dar apelido", "ghost", () => { prefs.nicks[message.sender_id] = ask("Apelido (só você vê)"); closeModal(); rerender(); }),
@@ -2318,7 +2311,7 @@ function settings() {
     choice("Tamanho da letra", ["Pequena", "Média", "Grande"], "font"),
     choice("Fundo da conversa", ["Liso", "Pontos", "Degradê"], "wall"),
     pref("Modo compacto", "compact"), pref("Bolhas quadradas", "square"), pref("Bolhas largas", "wide"),
-    pref("Alto contraste", "contrast"), pref("Fonte de terminal", "mono"), pref("Desligar animações", "still"),
+    pref("Alto contraste", "contrast"), pref("Desligar animações", "still"),
     heading("Notificações e sons"),
     wide("🔔 Ativar notificações", enableNotifications),
     pref("Esconder o conteúdo nas notificações", "hidePreview"),
@@ -2410,8 +2403,8 @@ function tonePicker(label, set, key, sound) {
 
 // ---------------------------------------------------------------- foto e capa animadas
 const MEDIA_TYPES = { "image/jpeg": "jpg", "image/png": "png", "image/gif": "gif", "image/webp": "webp", "video/mp4": "mp4", "video/webm": "webm" };
-const MEDIA_LIMIT = 8 * 1024 * 1024;
-const VIDEO_SECONDS = 7;
+const MEDIA_LIMIT = 20 * 1024 * 1024;
+const VIDEO_SECONDS = 20;
 
 function videoNode(src) {
   const video = el("video");
@@ -2438,7 +2431,7 @@ const duration = file => new Promise((done, reject) => {
 
 async function checkMedia(file) {
   if (!MEDIA_TYPES[file.type]) throw new Error("Use JPG, PNG, GIF, WebP, MP4 ou WebM.");
-  if (file.size > MEDIA_LIMIT) throw new Error("O arquivo passa de 8 MB.");
+  if (file.size > MEDIA_LIMIT) throw new Error("O arquivo passa de 20 MB.");
   if (file.type.startsWith("video/")) {
     const seconds = await duration(file);
     if (!(seconds <= VIDEO_SECONDS + .5)) throw new Error("O vídeo precisa ter no máximo " + VIDEO_SECONDS + " segundos.");
@@ -2462,6 +2455,17 @@ function fillBanner(banner, id) {
   banner.replaceChildren(image);
 }
 
+function reopenProfile() {
+  const fields = () => [...$("sheet").querySelectorAll("input:not([type=file]), textarea")];
+  const typed = fields().map(input => input.value);
+  editProfile();
+  fields().forEach((input, i) => {
+    if (typed[i] === undefined) return;
+    input.value = typed[i];
+    input.dispatchEvent(new Event("input"));
+  });
+}
+
 async function setAnimatedPhoto(file) {
   await checkMedia(file);
   toast("Enviando…");
@@ -2474,7 +2478,7 @@ async function setAnimatedPhoto(file) {
     throw error;
   }
   if (previous) await client.storage.from("jp-avatars").remove([previous]);
-  renderMe(); editProfile(); toast("Foto atualizada.");
+  renderMe(); reopenProfile(); toast("Foto atualizada.");
 }
 
 async function setBanner(file) {
@@ -2482,7 +2486,7 @@ async function setBanner(file) {
   toast("Enviando…");
   await client.storage.from("jp-avatars").remove([me.id + "/banner"]);
   await upload(me.id + "/banner", file);
-  editProfile(); toast("Capa atualizada.");
+  reopenProfile(); toast("Capa atualizada.");
 }
 
 const plainEdit = editProfile;
@@ -2494,12 +2498,12 @@ editProfile = () => {
   const accept = Object.keys(MEDIA_TYPES).join(",");
   const row = el("div", "stack");
   row.append(
-    button("🎞 Foto animada (GIF ou vídeo até 7 s)", "ghost", () => chooseFile(accept, setAnimatedPhoto)),
-    button("🖼 Trocar capa (foto, GIF ou vídeo até 7 s)", "ghost", () => chooseFile(accept, setBanner)),
+    button("🎞 Foto animada (GIF ou vídeo até 20 s)", "ghost", () => chooseFile(accept, setAnimatedPhoto)),
+    button("🖼 Trocar capa (foto, GIF ou vídeo até 20 s)", "ghost", () => chooseFile(accept, setBanner)),
     button("Remover capa", "ghost", async () => {
       const { error } = await client.storage.from("jp-avatars").remove([me.id + "/banner"]);
       if (error) return fail(error);
-      editProfile();
+      reopenProfile();
     }));
   $("sheet").querySelector(".avatar.lg").after(row);
 };
@@ -2529,6 +2533,98 @@ settings = () => {
   $("sheet").append(...nodes);
 };
 document.querySelectorAll(".actions button").forEach(b => { if (b.textContent.includes("Configurações")) b.replaceWith(button("⚙️ Configurações", "ghost", settings)); });
+if (me) renderMe();
+</script>
+<style>
+@media(max-width:760px),(max-height:500px) and (max-width:1000px){.zen aside{display:flex}.zen #app.open aside{display:none}#zenExit{display:none!important}}
+#zenExit{position:fixed;left:14px;top:14px;z-index:6}
+#micRecord.recording{background:var(--danger);color:#fff;width:auto;padding:0 12px;border-radius:999px}
+video.media.audio{width:min(300px,70vw);height:54px}
+.msg{touch-action:pan-y}
+</style>
+<script>
+// ---------------------------------------------------------------- horário silencioso
+const quiet = () => {
+  if (!prefs.quiet) return false;
+  const hour = new Date().getHours(), from = prefs.quietFrom ?? 22, to = prefs.quietTo ?? 7;
+  return from <= to ? hour >= from && hour < to : hour >= from || hour < to;
+};
+const loudBeep = beep, loudNotify = notify, loudRing = ring;
+beep = name => { if (!quiet()) loudBeep(name); };
+ring = () => { if (!quiet()) loudRing(); };
+notify = (title, body) => quiet() ? undefined : loudNotify(title, body);
+function hourPicker(label, key, fallback) {
+  const list = el("select");
+  for (let h = 0; h < 24; h++) { const item = el("option", "", String(h).padStart(2, "0") + ":00"); item.value = h; list.append(item); }
+  list.value = prefs[key] ?? fallback;
+  list.onchange = () => { prefs[key] = Number(list.value); save(); };
+  return option(label, list);
+}
+const fullSettings = settings;
+settings = () => {
+  fullSettings();
+  $("sheet").append(heading("Horário silencioso"), pref("Não tocar nem notificar", "quiet"),
+    hourPicker("Começa", "quietFrom", 22), hourPicker("Termina", "quietTo", 7));
+};
+document.querySelectorAll(".actions button").forEach(b => { if (b.textContent.includes("Configurações")) b.replaceWith(button("⚙️ Configurações", "ghost", settings)); });
+
+// ---------------------------------------------------------------- sair do modo foco sem teclado
+const zenExit = button("Sair do foco", "ghost", () => { prefs.zen = false; apply(); });
+zenExit.id = "zenExit";
+document.body.append(zenExit);
+const zenApply = apply;
+apply = () => { zenApply(); zenExit.hidden = !prefs.zen; };
+apply();
+
+// ---------------------------------------------------------------- mensagem de voz no campo de texto
+let recordStart = 0, openingMic = false;
+const micRecord = button("", "icon", async () => {
+  if (openingMic || !room) return;
+  openingMic = true;
+  try { await record(); } finally { openingMic = false; }
+});
+micRecord.id = "micRecord"; micRecord.title = "Mensagem de voz";
+$("sendButton").before(micRecord);
+const paintMic = () => {
+  const on = recorder?.state === "recording";
+  recordStart = on ? recordStart || Date.now() : 0;
+  micRecord.classList.toggle("recording", on);
+  const label = on ? "■ " + Math.floor((Date.now() - recordStart) / 1000) + "s" : "";
+  if (on) micRecord.textContent = label;
+  else if (!micRecord.querySelector("svg")) micRecord.innerHTML = icon("mic");
+  micRecord.hidden = !me?.full;
+};
+setInterval(paintMic, 500);
+paintMic();
+
+const soundless = messageNode;
+messageNode = message => {
+  const row = soundless(message), video = row.querySelector("video.media");
+  if (video) video.addEventListener("loadedmetadata", () => video.classList.toggle("audio", !video.videoWidth));
+  return row;
+};
+
+// ---------------------------------------------------------------- deslizar para responder
+let swipe = null;
+$("messages").addEventListener("touchstart", e => {
+  const row = e.target.closest(".msg");
+  swipe = row && !e.target.closest("video,.acts") ? { row, x: e.touches[0].clientX, y: e.touches[0].clientY, move: 0 } : null;
+}, { passive: true });
+$("messages").addEventListener("touchmove", e => {
+  if (!swipe) return;
+  const x = e.touches[0].clientX - swipe.x, y = Math.abs(e.touches[0].clientY - swipe.y);
+  swipe.move = x > 0 && x > y * 2 ? Math.min(x, 80) : 0;
+  swipe.row.style.transform = swipe.move ? "translateX(" + swipe.move + "px)" : "";
+}, { passive: true });
+const endSwipe = cancelled => {
+  if (!swipe) return;
+  swipe.row.style.transform = "";
+  const message = msgs().find(m => String(m.id) === swipe.row.dataset.id);
+  if (!cancelled && swipe.move > 55 && message) startReply(message);
+  swipe = null;
+};
+$("messages").addEventListener("touchend", () => endSwipe(false));
+$("messages").addEventListener("touchcancel", () => endSwipe(true));
 if (me) renderMe();
 </script>
 </body>

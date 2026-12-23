@@ -181,7 +181,18 @@ class MainActivity : Activity() {
                                            params: FileChooserParams): Boolean {
                 files?.onReceiveValue(null)
                 files = callback
-                startActivityForResult(params.createIntent(), FILE)
+                // createIntent() considera só o primeiro tipo aceito: informa todos ao seletor.
+                val intent = params.createIntent()
+                val types = params.acceptTypes.flatMap { it.split(",") }.map { it.trim() }
+                    .filter { "/" in it }.toTypedArray()
+                if (types.size > 1) {
+                    intent.type = "*/*"
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES, types)
+                }
+                if (runCatching { startActivityForResult(intent, FILE) }.isFailure) {
+                    files = null
+                    return false
+                }
                 return true
             }
         }
