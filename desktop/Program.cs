@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using Microsoft.Win32;
 
 namespace Pager;
 
@@ -38,10 +39,48 @@ sealed class MainForm : Form
         var menu = new ContextMenuStrip();
         menu.Items.Add("Abrir", null, (_, _) => Restore());
         menu.Items.Add("Sair", null, (_, _) => { quitting = true; Close(); });
+        var startup = new ToolStripMenuItem("Iniciar com o Windows") { Checked = StartsWithWindows, CheckOnClick = true };
+        startup.CheckedChanged += (_, _) => StartsWithWindows = startup.Checked;
+        menu.Items.Insert(1, startup);
         tray.ContextMenuStrip = menu;
+        Shown += (_, _) =>
+        {
+            if (Environment.GetCommandLineArgs().Contains("--background")) Hide();
+            else if (StartsWithWindows) StartsWithWindows = true; // atualiza o caminho depois de trocar o exe
+            else AskStartup(startup);
+        };
         tray.DoubleClick += (_, _) => Restore();
         tray.BalloonTipClicked += (_, _) => { Restore(); lastNotification?.ReportClicked(); };
         Load += async (_, _) => await StartAsync();
+    }
+
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+    static bool StartsWithWindows
+    {
+        get
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+            return key?.GetValue("PAGER") is not null;
+        }
+        set
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(RunKey);
+            if (value) key.SetValue("PAGER", $"\"{Environment.ProcessPath}\" --background");
+            else key.DeleteValue("PAGER", false);
+        }
+    }
+
+    static void AskStartup(ToolStripMenuItem startup)
+    {
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PAGER");
+        var asked = Path.Combine(folder, "startup-asked");
+        if (File.Exists(asked)) return;
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(asked, "");
+        if (MessageBox.Show("Deixar o PAGER sempre em segundo plano, iniciando junto com o Windows?", "PAGER",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            startup.Checked = true;
     }
 
     void Restore()

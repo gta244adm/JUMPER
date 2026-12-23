@@ -2366,5 +2366,170 @@ showProfile = async (id, username) => {
 if (me) renderMe();
 apply();
 </script>
+<style>
+.avatar video{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;object-fit:cover}
+.banner{position:relative;overflow:hidden}.banner>*{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.msg{animation:rise .2s ease-out}
+#chatHead{background:linear-gradient(180deg,var(--soft),transparent)}
+.item .avatar{box-shadow:0 6px 16px #0004}
+input,select{min-height:44px}
+.brand{background:linear-gradient(180deg,var(--soft),transparent)}
+.authCard{animation:rise .35s ease-out}
+.sheet h3{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.sheet::-webkit-scrollbar,#messages::-webkit-scrollbar,#roomList::-webkit-scrollbar{width:6px}
+.badge{box-shadow:0 0 14px color-mix(in srgb,var(--accent) 70%,transparent)}
+#toast{animation:rise .2s ease-out}
+#composer #sendButton{box-shadow:0 6px 18px color-mix(in srgb,var(--accent) 55%,transparent)}
+</style>
+<script>
+// ---------------------------------------------------------------- toques
+const TONES = {
+  "Clássico": SOUNDS.message,
+  "Gota": [[1318, 0], [988, .08]],
+  "Sino": [[1047, 0], [1319, .12], [1568, .24]],
+  "Pager": [[1400, 0], [1400, .2], [1400, .4]]
+};
+const RINGS = {
+  "Clássico": SOUNDS.ring,
+  "Digital": [[880, 0], [1109, .15], [1319, .3], [1109, .45], [880, .6]],
+  "Suave": [[523, 0], [659, .25], [784, .5], [659, .75]],
+  "Urgente": [[1200, 0], [900, .12], [1200, .24], [900, .36], [1200, .48], [900, .6]]
+};
+function useTones() {
+  SOUNDS.message = TONES[prefs.tone] || TONES["Clássico"];
+  SOUNDS.ring = RINGS[prefs.ringtone] || RINGS["Clássico"];
+}
+useTones();
+function tonePicker(label, set, key, sound) {
+  const list = el("select");
+  for (const name of Object.keys(set)) { const item = el("option", "", name); item.value = name; list.append(item); }
+  list.value = set[prefs[key]] ? prefs[key] : "Clássico";
+  list.onchange = () => { prefs[key] = list.value; save(); useTones(); unlockAudio(); beep(sound); };
+  return option(label, list);
+}
+
+// ---------------------------------------------------------------- foto e capa animadas
+const MEDIA_TYPES = { "image/jpeg": "jpg", "image/png": "png", "image/gif": "gif", "image/webp": "webp", "video/mp4": "mp4", "video/webm": "webm" };
+const MEDIA_LIMIT = 8 * 1024 * 1024;
+const VIDEO_SECONDS = 7;
+
+function videoNode(src) {
+  const video = el("video");
+  video.muted = video.loop = video.autoplay = video.playsInline = true;
+  video.src = src;
+  return video;
+}
+const imageAvatar = avatar;
+avatar = (name, path, online, size) => {
+  if (!/\.(mp4|webm)$/.test(path || "")) return imageAvatar(name, path, online, size);
+  const node = imageAvatar(name, null, online, size), video = videoNode(avatarUrl(path));
+  video.onerror = () => video.remove();
+  node.appendChild(video);
+  return node;
+};
+
+const duration = file => new Promise((done, reject) => {
+  const video = el("video"), url = URL.createObjectURL(file);
+  video.preload = "metadata";
+  video.onloadedmetadata = () => { URL.revokeObjectURL(url); done(video.duration); };
+  video.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Não consegui ler esse vídeo. Use MP4 ou WebM.")); };
+  video.src = url;
+});
+
+async function checkMedia(file) {
+  if (!MEDIA_TYPES[file.type]) throw new Error("Use JPG, PNG, GIF, WebP, MP4 ou WebM.");
+  if (file.size > MEDIA_LIMIT) throw new Error("O arquivo passa de 8 MB.");
+  if (file.type.startsWith("video/")) {
+    const seconds = await duration(file);
+    if (!(seconds <= VIDEO_SECONDS + .5)) throw new Error("O vídeo precisa ter no máximo " + VIDEO_SECONDS + " segundos.");
+  }
+}
+
+async function upload(path, file) {
+  const { error } = await client.storage.from("jp-avatars").upload(path, file, { contentType: file.type, cacheControl: "60" });
+  if (error) throw error;
+}
+
+function fillBanner(banner, id) {
+  const src = avatarUrl(id + "/banner") + "?v=" + Date.now(), image = el("img");
+  image.alt = "";
+  image.onerror = () => {
+    const video = videoNode(src);
+    video.onerror = () => video.remove();
+    image.replaceWith(video);
+  };
+  image.src = src;
+  banner.replaceChildren(image);
+}
+
+async function setAnimatedPhoto(file) {
+  await checkMedia(file);
+  toast("Enviando…");
+  const previous = me.avatar_path, path = me.id + "/" + randomId() + "." + MEDIA_TYPES[file.type];
+  await upload(path, file);
+  try {
+    me = await rpc("jp_save_profile", { p_name: me.name, p_username: me.username || "", p_bio: me.bio || "", p_status: me.status || "", p_avatar_path: path });
+  } catch (error) {
+    await client.storage.from("jp-avatars").remove([path]);
+    throw error;
+  }
+  if (previous) await client.storage.from("jp-avatars").remove([previous]);
+  renderMe(); editProfile(); toast("Foto atualizada.");
+}
+
+async function setBanner(file) {
+  await checkMedia(file);
+  toast("Enviando…");
+  await client.storage.from("jp-avatars").remove([me.id + "/banner"]);
+  await upload(me.id + "/banner", file);
+  editProfile(); toast("Capa atualizada.");
+}
+
+const plainEdit = editProfile;
+editProfile = () => {
+  plainEdit();
+  const banner = $("sheet").querySelector(".banner");
+  if (!me?.full || !banner) return;
+  fillBanner(banner, me.id);
+  const accept = Object.keys(MEDIA_TYPES).join(",");
+  const row = el("div", "stack");
+  row.append(
+    button("🎞 Foto animada (GIF ou vídeo até 7 s)", "ghost", () => chooseFile(accept, setAnimatedPhoto)),
+    button("🖼 Trocar capa (foto, GIF ou vídeo até 7 s)", "ghost", () => chooseFile(accept, setBanner)),
+    button("Remover capa", "ghost", async () => {
+      const { error } = await client.storage.from("jp-avatars").remove([me.id + "/banner"]);
+      if (error) return fail(error);
+      editProfile();
+    }));
+  $("sheet").querySelector(".avatar.lg").after(row);
+};
+const plainProfile = showProfile;
+showProfile = async (id, username) => {
+  try {
+    id ||= (await rpc("jp_profile", { p_username: username })).id;
+  } catch (error) { return fail(error); }
+  await plainProfile(id);
+  const banner = $("sheet").querySelector(".banner");
+  if (banner) fillBanner(banner, id);
+};
+
+// ---------------------------------------------------------------- configurações de toque e segundo plano
+const plainSettings = settings;
+settings = () => {
+  plainSettings();
+  const app = window.PagerAndroid;
+  const nodes = [heading("Toques"),
+    tonePicker("Toque de mensagem", TONES, "tone", "message"),
+    tonePicker("Toque de chamada", RINGS, "ringtone", "ring")];
+  if (app?.openSoundSettings) nodes.push(
+    button("🎵 Som do Android para mensagens", "ghost", () => app.openSoundSettings(false)),
+    button("📞 Som do Android para chamadas", "ghost", () => app.openSoundSettings(true)),
+    button(app.runsInBackground() ? "✅ Segundo plano liberado" : "🔋 Ficar sempre em segundo plano", "ghost",
+      () => app.runsInBackground() ? toast("Já está liberado.") : app.askBackground()));
+  $("sheet").append(...nodes);
+};
+document.querySelectorAll(".actions button").forEach(b => { if (b.textContent.includes("Configurações")) b.replaceWith(button("⚙️ Configurações", "ghost", settings)); });
+if (me) renderMe();
+</script>
 </body>
 </html>

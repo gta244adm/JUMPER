@@ -8,10 +8,12 @@ import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.PowerManager
 import android.provider.Settings
 import android.webkit.*
 import org.json.JSONObject
@@ -39,6 +41,23 @@ class ShareService : Service() {
         ready = null
         return START_NOT_STICKY
     }
+}
+
+// Mantém o processo vivo para as mensagens chegarem com o app em segundo plano.
+class KeepAliveService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel("alive", "Segundo plano", NotificationManager.IMPORTANCE_MIN))
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        startForeground(3, Notification.Builder(this, "alive")
+            .setContentTitle("PAGER ativo em segundo plano")
+            .setSmallIcon(android.R.drawable.ic_dialog_email)
+            .setContentIntent(open)
+            .build())
+        return START_NOT_STICKY
+    }
+    override fun onTaskRemoved(rootIntent: Intent?) { stopSelf() }
 }
 
 private open class Sdp : SdpObserver {
@@ -74,17 +93,27 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         }
+        @JavascriptInterface fun runsInBackground(): Boolean = ignoresBatteryOptimizations()
+        @JavascriptInterface fun askBackground() = runOnUiThread { requestBackground() }
+        @JavascriptInterface fun openSoundSettings(calls: Boolean) = runOnUiThread {
+            val id = createChannel(calls)
+            startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, id))
+        }
         @JavascriptInterface fun showNotification(title: String?, body: String?) {
             val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(
-                NotificationChannel("messages", "Mensagens", NotificationManager.IMPORTANCE_HIGH))
+            val call = body == "Chamada iniciada"
+            val channel = createChannel(call)
             val open = PendingIntent.getActivity(this@MainActivity, 0,
                 Intent(this@MainActivity, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-            manager.notify(2, Notification.Builder(this@MainActivity, "messages")
+            manager.notify((title ?: "PAGER").hashCode(), Notification.Builder(this@MainActivity, channel)
                 .setSmallIcon(android.R.drawable.ic_dialog_email)
                 .setContentTitle(title ?: "PAGER")
                 .setContentText(body ?: "Nova notificação")
                 .setContentIntent(open)
+                .setCategory(if (call) Notification.CATEGORY_CALL else Notification.CATEGORY_MESSAGE)
+                .setStyle(Notification.BigTextStyle().bigText(body ?: "Nova notificação"))
                 .setAutoCancel(true)
                 .build())
         }
@@ -97,6 +126,34 @@ class MainActivity : Activity() {
             peer?.setRemoteDescription(Sdp(), SessionDescription(SessionDescription.Type.ANSWER, sdp))
             Unit
         }
+    }
+
+    private fun createChannel(calls: Boolean): String {
+        val id = if (calls) "calls" else "messages"
+        val channel = NotificationChannel(id, if (calls) "Chamadas" else "Mensagens", NotificationManager.IMPORTANCE_HIGH)
+        channel.enableVibration(true)
+        if (calls) {
+            channel.vibrationPattern = longArrayOf(0, 700, 500, 700, 500, 700)
+            channel.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build())
+        }
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        return id
+    }
+
+    private fun ignoresBatteryOptimizations() =
+        getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+
+    private fun requestBackground() {
+        if (ignoresBatteryOptimizations()) return
+        runCatching {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        }
+    }
+
+    override fun onRequestPermissionsResult(request: Int, permissions: Array<out String>, results: IntArray) {
+        if (request == 1) requestBackground()
     }
 
     override fun onCreate(state: Bundle?) {
@@ -130,6 +187,7 @@ class MainActivity : Activity() {
         }
         requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO,
             Manifest.permission.POST_NOTIFICATIONS), 1)
+        startForegroundService(Intent(this, KeepAliveService::class.java))
         web.loadUrl(site.toString())
     }
 
@@ -225,6 +283,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         stopShare(false)
+        stopService(Intent(this, KeepAliveService::class.java))
         web.destroy()
         super.onDestroy()
     }
