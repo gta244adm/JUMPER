@@ -3,11 +3,26 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["desktop/**", ".github/workflows/windows.yml"]
+    paths: ["desktop/**", "android/**", ".github/workflows/windows.yml"]
 permissions:
   contents: write
 jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - run: gradle -p android assembleDebug
+        env:
+          PAGER_URL: ${{ vars.PAGER_URL || 'https://gta244adm.github.io/PAGER/' }}
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk PAGER.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: PAGER.apk }
   build:
+    needs: apk
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,8 +55,10 @@ jobs:
       - run: dotnet publish desktop/Pager.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true "-p:PagerUrl=${{ vars.PAGER_URL || 'https://gta244adm.github.io/PAGER/' }}" -o out
       - uses: actions/upload-artifact@v4
         with: { name: pager-exe, path: out/PAGER.exe }
-      - name: Publicar o exe
+      - uses: actions/download-artifact@v4
+        with: { name: apk, path: out }
+      - name: Publicar o exe e o apk
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "exe-${{ github.run_number }}" out/PAGER.exe --target "${{ github.sha }}" --title "PAGER.exe ${{ github.run_number }}" --notes "Build para Windows" --latest
+        run: gh release create "exe-${{ github.run_number }}" out/PAGER.exe out/PAGER.apk --target "${{ github.sha }}" --title "PAGER ${{ github.run_number }}" --notes "Builds para Windows e Android" --latest
