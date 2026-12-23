@@ -1995,5 +1995,29 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) lock(
 document.addEventListener("dblclick", () => { if (document.documentElement.classList.contains("panic")) panic(); });
 apply(); lock();
 </script>
+<script>
+// ---------------------------------------------------------------- atalho de compartilhar tela
+async function shareScreen() {
+  if (!me?.full) return toast("Precisa de conta com e-mail ou do cargo Confiável.");
+  if (!navigator.mediaDevices?.getDisplayMedia || /Android|iPhone|iPad/i.test(navigator.userAgent))
+    return toast("Este aparelho não compartilha tela pelo navegador. Use um computador.");
+  if (!room) return;
+  if (call && call.room !== room.id) return toast("Desligue a outra chamada primeiro.");
+  if (call?.mode === "screen") return setVideo(call, null, "");
+  if (startingCall) return;
+  const target = room.id;
+  let track;
+  try {
+    // A tela é pedida antes de ligar: o navegador só aceita logo depois do clique.
+    track = (await navigator.mediaDevices.getDisplayMedia({ video: true })).getVideoTracks()[0];
+  } catch (error) { return toast("Compartilhamento cancelado ou bloqueado."); }
+  if (!call && room?.id === target) await startCall();
+  const active = call;
+  if (!active || active.room !== target || track.readyState === "ended") return track.stop();
+  track.onended = () => { if (call === active && active.video === track) setVideo(active, null, ""); };
+  await setVideo(active, track, "screen");
+}
+tool("🖥️", "Compartilhar tela", () => shareScreen().catch(fail), $("chatHead"), $("infoButton"));
+</script>
 </body>
 </html>
