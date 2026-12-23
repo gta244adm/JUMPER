@@ -1,0 +1,25 @@
+name: Limpeza
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Só simular, sem apagar"
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency: limpeza
+jobs:
+  limpar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/cleanup.py
+        env:
+          SUPABASE_URL: https://sxbgffoeosqfqhfpqtoj.supabase.co
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          KEEP_DAYS: ${{ vars.KEEP_DAYS || '30' }}
+          MAX_MB: ${{ vars.MAX_MB || '800' }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}

@@ -911,7 +911,7 @@ function messageNode(message) {
   }
   const url = signedUrls.get(message.media_path)?.url;
   if (message.media_path) {
-    if (!url) bubble.appendChild(el("div", "muted", "Carregando arquivo..."));
+    if (!url) bubble.appendChild(el("div", "muted", "Arquivo indisponível (pode ter sido apagado pela limpeza)."));
     else {
       const media = el(message.media_kind === "video" ? "video" : "img", "media");
       const box = $("messages");
@@ -2904,12 +2904,16 @@ function openVideo(url) {
 }
 
 // Regrava os primeiros segundos, sem som, num formato que os outros aparelhos abrem.
+const TARGET_BYTES = 1.6 * 1024 * 1024;
+
 async function convertVideo(file) {
   const type = recorderType(), url = URL.createObjectURL(file);
   try {
     if (!type) throw new Error("Este aparelho não consegue converter vídeos.");
     const video = await openVideo(url);
-    const scale = Math.min(1, 720 / Math.max(video.videoWidth, video.videoHeight));
+    const scale = Math.min(1, 480 / Math.max(video.videoWidth, video.videoHeight));
+    const length = Math.min(Number.isFinite(video.duration) ? video.duration : VIDEO_SECONDS, VIDEO_SECONDS);
+    const bitrate = Math.round(Math.min(1500000, TARGET_BYTES * 8 / Math.max(length, 1)));
     const canvas = el("canvas"), context = canvas.getContext("2d");
     canvas.width = Math.max(2, Math.round(video.videoWidth * scale / 2) * 2);
     canvas.height = Math.max(2, Math.round(video.videoHeight * scale / 2) * 2);
@@ -2917,7 +2921,7 @@ async function convertVideo(file) {
     await video.play();
     paint();
     const stream = canvas.captureStream(30), parts = [];
-    const take = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 2500000 });
+    const take = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: bitrate });
     take.ondataavailable = e => parts.push(e.data);
     const finished = new Promise((done, reject) => { take.onstop = done; take.onerror = () => reject(new Error("A conversão do vídeo falhou.")); });
     take.start();
@@ -2941,7 +2945,7 @@ async function convertVideo(file) {
 
 async function prepareMedia(file) {
   if (isVideoFile(file)) return convertVideo(file);
-  if (MEDIA_TYPES[file.type]) return file;
+  if (file.type === "image/gif" || file.type === "image/webp") return file;
   try {
     return new File([await toJpeg(file, 1600, false)], "foto.jpg", { type: "image/jpeg" });
   } catch (error) {
