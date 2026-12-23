@@ -5,7 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#090812">
-  <title>JUMPER — Private Network</title>
+  <title>JUMPER â€” Private Network</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -63,6 +63,22 @@
     .replyComposer button { margin-top:5px; }
     #chatStatus { color:#aaa4bd; font-size:12px;
       text-align:center; margin-top:10px; }
+    [hidden] { display:none !important; }
+    .row { display:flex; gap:8px; flex-wrap:wrap; }
+    .row > button { flex:1; min-width:120px; }
+    .panel { margin:12px 0; padding:12px; border:1px solid #40345d;
+      border-radius:12px; background:#100d1b; }
+    .panel h3 { margin:0; font-size:14px; color:#d8c7ff; }
+    .member { display:flex; align-items:center; gap:6px; flex-wrap:wrap;
+      font-size:13px; margin-top:8px; }
+    .member span { flex:1; overflow-wrap:anywhere; }
+    .member button { margin:0; }
+    #tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:8px; }
+    .tile { position:relative; background:#0d0b17; border:1px solid #332653;
+      border-radius:10px; min-height:90px; overflow:hidden; }
+    .tile video { width:100%; display:block; max-height:240px; object-fit:contain; }
+    .tile.novideo video { height:0; }
+    .tile label { display:block; padding:8px; font-size:12px; color:#c9b5ff; }
     footer { color:#777185; font-size:12px; text-align:center; margin-top:25px; }
   </style>
 </head>
@@ -73,30 +89,51 @@
 
     <section id="authPanel">
       <h2>Conta JUMPER</h2>
-      <div id="authInfo">Entre com seu e-mail para criar e recuperar suas próprias salas. Os participantes ainda podem entrar usando o código da sala.</div>
+      <div id="authInfo">Entre com seu e-mail para criar e recuperar suas prÃ³prias salas. Os participantes ainda podem entrar usando o cÃ³digo da sala.</div>
       <input id="authEmail" type="email" autocomplete="email" placeholder="Seu e-mail">
-      <button id="authButton" onclick="sendLoginCode()">ENVIAR CÓDIGO</button>
+      <button id="authButton" onclick="sendLoginCode()">ENVIAR CÃ“DIGO</button>
       <div id="codeStep" style="display:none">
-        <input id="authCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Código do e-mail">
-        <button id="verifyButton" onclick="verifyLoginCode()">CONFIRMAR CÓDIGO</button>
-        <button id="resendButton" class="secondary" onclick="sendLoginCode()">REENVIAR CÓDIGO</button>
+        <input id="authCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="CÃ³digo do e-mail">
+        <button id="verifyButton" onclick="verifyLoginCode()">CONFIRMAR CÃ“DIGO</button>
+        <button id="resendButton" class="secondary" onclick="sendLoginCode()">REENVIAR CÃ“DIGO</button>
         <button class="secondary" onclick="changeEmail()">TROCAR E-MAIL</button>
       </div>
       <button id="signOutButton" class="secondary" onclick="signOut()" style="display:none">SAIR DA CONTA</button>
-      <div id="accountStatus" role="status">Não conectado.</div>
+      <div id="accountStatus" role="status">NÃ£o conectado.</div>
     </section>
 
     <section id="entry">
       <input id="userName" maxlength="30" placeholder="Seu nome">
-      <input id="roomCode" maxlength="8" placeholder="Código da sala" autocomplete="off">
+      <input id="roomCode" maxlength="8" placeholder="CÃ³digo da sala" autocomplete="off">
       <button id="joinButton" onclick="joinRoom()">ENTRAR NA SALA</button>
       <button id="createButton" class="secondary" onclick="createRoom()">CRIAR SALA PRIVADA</button>
+      <div id="myRooms" class="panel" hidden></div>
     </section>
 
     <div id="result" role="status"></div>
 
     <section id="chat">
       <div id="chatHeader"></div>
+      <div class="row">
+        <button id="callButton" onclick="startCall()">ðŸ“ž ENTRAR NA CHAMADA</button>
+        <button id="notifyButton" class="secondary" onclick="enableNotifications()">ðŸ”” NOTIFICAÃ‡Ã•ES</button>
+      </div>
+      <div id="callPanel" class="panel" hidden>
+        <div id="tiles"></div>
+        <div class="row">
+          <button id="micButton" class="secondary" onclick="toggleMic()"></button>
+          <button id="camButton" class="secondary" onclick="toggleCamera()"></button>
+          <button id="screenButton" class="secondary" onclick="toggleScreen()"></button>
+          <button id="handButton" class="secondary" onclick="toggleHand()"></button>
+          <button onclick="endCall()">DESLIGAR</button>
+        </div>
+        <div id="callStatus" role="status"></div>
+      </div>
+      <div id="ownerPanel" class="panel" hidden>
+        <h3>Painel do dono</h3>
+        <div id="members"></div>
+        <button class="secondary" onclick="changeCode()">TROCAR CÃ“DIGO DA SALA</button>
+      </div>
       <div id="messages" aria-live="polite"></div>
       <div id="chatStatus">Conectando...</div>
 
@@ -110,7 +147,7 @@
       <button class="secondary" onclick="leaveRoom()">SAIR DA SALA</button>
     </section>
 
-    <footer>JUMPER NETWORK · PRIVATE ACCESS</footer>
+    <footer>JUMPER NETWORK Â· PRIVATE ACCESS</footer>
   </main>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -145,8 +182,6 @@
     let currentUser = null;
     let currentRoom = "";
     let currentName = "";
-    let refreshTimer = null;
-    let lastMessageId = "";
     let replyToId = null;
 
     function setLoading(loading) {
@@ -188,7 +223,7 @@
         }
         resendButton.disabled = authButton.disabled = left > 0 || sendingCode;
         resendButton.textContent =
-          left > 0 ? "REENVIAR EM " + left + "s" : "REENVIAR CÓDIGO";
+          left > 0 ? "REENVIAR EM " + left + "s" : "REENVIAR CÃ“DIGO";
       };
       cooldownTimer = setInterval(tick, 1000);
       tick();
@@ -200,13 +235,13 @@
       const email = pendingEmail || authEmail.value.trim();
 
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        accountStatus.textContent = "Digite um endereço de e-mail válido.";
+        accountStatus.textContent = "Digite um endereÃ§o de e-mail vÃ¡lido.";
         return;
       }
 
       sendingCode = true;
       authButton.disabled = resendButton.disabled = true;
-      accountStatus.textContent = "Enviando código...";
+      accountStatus.textContent = "Enviando cÃ³digo...";
 
       try {
         localStorage.setItem(SAVED_EMAIL_KEY, email);
@@ -222,7 +257,7 @@
       } catch (error) {
         console.error(error);
         accountStatus.textContent =
-          "Não foi possível enviar o código: " + error.message;
+          "NÃ£o foi possÃ­vel enviar o cÃ³digo: " + error.message;
       } finally {
         sendingCode = false;
         if (!cooldownTimer) authButton.disabled = resendButton.disabled = false;
@@ -235,13 +270,13 @@
       const token = authCode.value.replace(/\D/g, "");
 
       if (token.length < 6) {
-        accountStatus.textContent = "Digite o código completo que chegou no e-mail.";
+        accountStatus.textContent = "Digite o cÃ³digo completo que chegou no e-mail.";
         return;
       }
 
       verifyingCode = true;
       verifyButton.disabled = true;
-      accountStatus.textContent = "Verificando código...";
+      accountStatus.textContent = "Verificando cÃ³digo...";
 
       try {
         const { data, error } = await client.auth.verifyOtp({
@@ -250,7 +285,7 @@
           type: "email"
         });
         if (error) throw error;
-        if (!data.session) throw new Error("o servidor não devolveu uma sessão");
+        if (!data.session) throw new Error("o servidor nÃ£o devolveu uma sessÃ£o");
 
         savePending("");
         authCode.value = "";
@@ -258,7 +293,7 @@
       } catch (error) {
         console.error(error);
         accountStatus.textContent =
-          "Código inválido ou expirado: " + error.message;
+          "CÃ³digo invÃ¡lido ou expirado: " + error.message;
       } finally {
         verifyingCode = false;
         verifyButton.disabled = false;
@@ -270,7 +305,7 @@
       clearInterval(cooldownTimer);
       cooldownTimer = null;
       authButton.disabled = resendButton.disabled = false;
-      resendButton.textContent = "REENVIAR CÓDIGO";
+      resendButton.textContent = "REENVIAR CÃ“DIGO";
       authCode.value = "";
       updateAuthUI(null);
       authEmail.focus();
@@ -291,8 +326,8 @@
       accountStatus.textContent = currentUser
         ? "Conectado como " + currentUser.email + "."
         : pendingEmail
-          ? "Digite o código enviado para " + pendingEmail + ". Confira também o Spam."
-          : "Não conectado.";
+          ? "Digite o cÃ³digo enviado para " + pendingEmail + ". Confira tambÃ©m o Spam."
+          : "NÃ£o conectado.";
 
       document.getElementById("createButton").textContent = currentUser
         ? "CRIAR MINHA SALA"
@@ -325,7 +360,7 @@
         if (error) throw error;
 
         roomInput.value = data;
-        result.textContent = "Sala criada! Código: " + data;
+        result.textContent = "Sala criada! CÃ³digo: " + data;
       } catch (error) {
         console.error(error);
         result.textContent = "Erro ao criar sala: " + error.message;
@@ -334,48 +369,72 @@
       }
     }
 
+    const DEVICE_KEY = "jumper_device_id";
+    const POLL_MS = 3000;
+    const CALL_POLL_MS = 1500;
+    const ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
+
+    // session muda a cada entrada/saÃ­da: respostas de uma sala antiga sÃ£o descartadas.
+    let session = 0;
+    let pollTimer = null;
+    let renderedMessages = "";
+    let renderedMembers = "";
+    let lastSeenId = null;
+    let lastCallCount = null;
+    let sending = false;
+    let call = null;
+    let startingCall = false;
+    let deviceId = "";
+
+    const $ = id => document.getElementById(id);
+
+    function randomId() {
+      return Array.from(crypto.getRandomValues(new Uint8Array(24)),
+        b => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    function getDeviceId() {
+      if (deviceId) return deviceId;
+      try {
+        deviceId = localStorage.getItem(DEVICE_KEY) || randomId();
+        localStorage.setItem(DEVICE_KEY, deviceId);
+      } catch (error) {
+        deviceId = deviceId || randomId();
+      }
+      return deviceId;
+    }
+
+    async function rpc(name, args) {
+      const { data, error } = await client.rpc(name, args);
+      if (error) throw error;
+      return data;
+    }
+
+    const roomArgs = () => ({ p_code: currentRoom, p_device: getDeviceId() });
+    const isExpelled = error =>
+      /banido|removido|Sala nÃ£o encontrada|Entre na sala/.test(error.message);
+
     async function joinRoom() {
       const code = roomInput.value.trim().toUpperCase();
       const name = nameInput.value.trim();
 
-      if (!name) {
-        result.textContent = "Digite seu nome.";
-        return;
-      }
-
-      if (!code) {
-        result.textContent = "Digite o código da sala.";
-        return;
-      }
+      if (!name) { result.textContent = "Digite seu nome."; return; }
+      if (!code) { result.textContent = "Digite o cÃ³digo da sala."; return; }
 
       setLoading(true);
       result.textContent = "Procurando sala...";
 
       try {
-        const { data, error } = await client.rpc("find_room", {
-          p_code: code
-        });
-
-        if (error) throw error;
-
-        if (!data) {
-          result.textContent = "Sala não encontrada.";
-          return;
-        }
-
+        await rpc("join_room", { p_code: code, p_name: name, p_device: getDeviceId() });
+        resetRoomState();
         currentRoom = code;
         currentName = name;
-        lastMessageId = "";
-        cancelReply();
         entry.style.display = "none";
         result.textContent = "";
         chat.style.display = "block";
-
-        document.getElementById("chatHeader").textContent =
-          "Sala: " + code + " · " + name;
-
-        await loadMessages();
-        refreshTimer = setInterval(loadMessages, 3000);
+        $("chatStatus").textContent = "Conectando...";
+        showHeader();
+        await pollRoom(session);
       } catch (error) {
         console.error(error);
         result.textContent = "Erro ao entrar: " + error.message;
@@ -384,153 +443,536 @@
       }
     }
 
-    async function loadMessages() {
-      if (!currentRoom) return;
+    function showHeader() {
+      $("chatHeader").textContent = "Sala: " + currentRoom + " Â· " + currentName;
+    }
+
+    function resetRoomState() {
+      session++;
+      clearTimeout(pollTimer);
+      renderedMessages = renderedMembers = "";
+      lastSeenId = lastCallCount = null;
+      cancelReply();
+      messagesBox.replaceChildren();
+      $("members").replaceChildren();
+      $("ownerPanel").hidden = true;
+    }
+
+    async function pollRoom(mine) {
+      clearTimeout(pollTimer);
+      if (mine !== session) return;
 
       try {
-        const { data, error } = await client.rpc(
-          "get_room_messages_with_replies",
-          { p_code: currentRoom }
-        );
+        const data = await rpc("room_poll", roomArgs());
+        if (mine !== session) return;
+        renderMessages(data.messages);
+        renderOwnerPanel(data);
+        watchCall(data.call_count);
+        $("chatStatus").textContent = "Mensagens atualizadas";
+      } catch (error) {
+        if (mine !== session) return;
+        console.error(error);
+        if (isExpelled(error)) { leaveRoom(error.message); return; }
+        $("chatStatus").textContent = "Erro ao atualizar mensagens: " + error.message;
+      }
 
-        if (error) throw error;
+      clearTimeout(pollTimer);
+      pollTimer = setTimeout(() => pollRoom(mine), POLL_MS);
+    }
 
-        const messages = data || [];
-        const newestId = messages.length
-          ? String(messages[messages.length - 1].id)
-          : "";
+    function renderMessages(messages) {
+      const signature = JSON.stringify(messages);
+      if (signature === renderedMessages) return;
+      renderedMessages = signature;
 
-        if (newestId === lastMessageId) return;
+      const wasNearBottom = messagesBox.scrollHeight - messagesBox.scrollTop -
+        messagesBox.clientHeight < 70;
+      messagesBox.replaceChildren();
 
-        const wasNearBottom =
-          messagesBox.scrollHeight - messagesBox.scrollTop -
-          messagesBox.clientHeight < 70;
+      messages.forEach(message => {
+        const item = document.createElement("div");
+        item.className = "message";
 
-        lastMessageId = newestId;
-        messagesBox.replaceChildren();
-
-        messages.forEach(message => {
-          const item = document.createElement("div");
-          item.className = "message";
-
-          if (message.reply_to_id) {
-            const quote = document.createElement("div");
-            quote.className = "replyQuote";
-
-            const quoteSender = document.createElement("strong");
-            quoteSender.textContent =
-              message.reply_sender_name || "Mensagem original";
-
-            const quoteBody = document.createElement("span");
-            quoteBody.textContent =
-              message.reply_body || "Mensagem não disponível";
-
-            quote.append(quoteSender, quoteBody);
-            item.appendChild(quote);
-          }
-
-          const sender = document.createElement("div");
-          sender.className = "sender";
-          sender.textContent = message.sender_name;
-
-          const body = document.createElement("div");
-          body.className = "messageText";
-          body.textContent = message.body;
-
-          const replyButton = document.createElement("button");
-          replyButton.className = "secondary small";
-          replyButton.textContent = "RESPONDER";
-          replyButton.addEventListener("click", () => startReply(message));
-
-          item.append(sender, body, replyButton);
-          messagesBox.appendChild(item);
-        });
-
-        if (wasNearBottom) {
-          messagesBox.scrollTop = messagesBox.scrollHeight;
+        if (message.reply_to_id) {
+          const quote = document.createElement("div");
+          quote.className = "replyQuote";
+          const quoteSender = document.createElement("strong");
+          quoteSender.textContent = message.reply_sender_name || "Mensagem original";
+          const quoteBody = document.createElement("span");
+          quoteBody.textContent = message.reply_body || "Mensagem nÃ£o disponÃ­vel";
+          quote.append(quoteSender, quoteBody);
+          item.appendChild(quote);
         }
 
-        document.getElementById("chatStatus").textContent =
-          "Mensagens atualizadas";
+        const sender = document.createElement("div");
+        sender.className = "sender";
+        sender.textContent = message.sender_name;
+        const body = document.createElement("div");
+        body.className = "messageText";
+        body.textContent = message.body;
+
+        item.append(sender, body, smallButton("RESPONDER", () => startReply(message)));
+        messagesBox.appendChild(item);
+      });
+
+      if (wasNearBottom) messagesBox.scrollTop = messagesBox.scrollHeight;
+
+      const newest = messages[messages.length - 1];
+      if (newest && lastSeenId !== null && newest.id > lastSeenId &&
+          newest.sender_name !== currentName) {
+        notify(newest.sender_name, newest.body);
+      }
+      lastSeenId = Math.max(lastSeenId || 0, newest ? newest.id : 0);
+    }
+
+    function smallButton(text, action) {
+      const button = document.createElement("button");
+      button.className = "secondary small";
+      button.textContent = text;
+      button.addEventListener("click", action);
+      return button;
+    }
+
+    function renderOwnerPanel(data) {
+      $("ownerPanel").hidden = !data.owner;
+      const signature = JSON.stringify(data.members);
+      if (!data.owner || signature === renderedMembers) return;
+      renderedMembers = signature;
+      $("members").replaceChildren();
+
+      if (!data.members.length) $("members").textContent = "NinguÃ©m mais entrou ainda.";
+
+      data.members.forEach(member => {
+        const row = document.createElement("div");
+        row.className = "member";
+        const label = document.createElement("span");
+        label.textContent = (member.banned ? "â›” " : member.online ? "ðŸŸ¢ " : "âšª ") +
+          member.name + (member.account ? " (conta)" : " (visitante)");
+        row.appendChild(label);
+
+        if (member.banned) {
+          row.appendChild(smallButton("DESBANIR", () => moderate(member, "unban")));
+        } else {
+          row.append(
+            smallButton("EXPULSAR", () => moderate(member, "kick")),
+            smallButton("BANIR", () => moderate(member, "ban")));
+        }
+        $("members").appendChild(row);
+      });
+    }
+
+    async function moderate(member, action) {
+      const verb = { kick: "Expulsar", ban: "Banir", unban: "Desbanir" }[action];
+      if (!confirm(verb + " " + member.name + "?")) return;
+      try {
+        await rpc("owner_moderate",
+          { p_code: currentRoom, p_member: member.id, p_action: action });
+        await pollRoom(session);
+      } catch (error) {
+        $("chatStatus").textContent = "Erro: " + error.message;
+      }
+    }
+
+    async function changeCode() {
+      if (!confirm("Trocar o cÃ³digo? Todos os outros precisarÃ£o do cÃ³digo novo.")) return;
+      try {
+        await endCall();
+        const code = await rpc("change_room_code", { p_code: currentRoom });
+        currentRoom = code;
+        roomInput.value = code;
+        session++;
+        showHeader();
+        await pollRoom(session);
+        await loadMyRooms();
+        alert("Novo cÃ³digo da sala: " + code);
+      } catch (error) {
+        $("chatStatus").textContent = "Erro ao trocar o cÃ³digo: " + error.message;
+      }
+    }
+
+    async function loadMyRooms() {
+      const box = $("myRooms");
+      if (!currentUser) { box.hidden = true; return; }
+      try {
+        const rooms = await rpc("list_my_rooms");
+        box.replaceChildren();
+        box.hidden = !rooms.length;
+        const title = document.createElement("h3");
+        title.textContent = "Minhas salas";
+        box.appendChild(title);
+        rooms.forEach(room => {
+          const row = document.createElement("div");
+          row.className = "member";
+          const label = document.createElement("span");
+          label.textContent = room.code + (room.dormant ? " (inativa)" : "");
+          row.appendChild(label);
+          row.appendChild(smallButton(room.dormant ? "REATIVAR" : "USAR", async () => {
+            roomInput.value = room.code;
+            if (!room.dormant) return;
+            try {
+              await rpc("reactivate_owned_room", { p_code: room.code });
+              await loadMyRooms();
+            } catch (error) {
+              result.textContent = "Erro ao reativar: " + error.message;
+            }
+          }));
+          box.appendChild(row);
+        });
       } catch (error) {
         console.error(error);
-        document.getElementById("chatStatus").textContent =
-          "Erro ao atualizar mensagens: " + error.message;
       }
     }
 
     function startReply(message) {
       replyToId = Number(message.id);
-
-      const preview = document.getElementById("replyTargetText");
-      preview.textContent =
+      $("replyTargetText").textContent =
         "Respondendo a " + message.sender_name + ": " + message.body;
-
-      document.getElementById("replyComposer").classList.add("active");
-      document.getElementById("messageInput").focus();
+      $("replyComposer").classList.add("active");
+      $("messageInput").focus();
     }
 
     function cancelReply() {
       replyToId = null;
-      document.getElementById("replyComposer").classList.remove("active");
-      document.getElementById("replyTargetText").textContent = "";
+      $("replyComposer").classList.remove("active");
+      $("replyTargetText").textContent = "";
     }
 
     async function sendMessage() {
-      const input = document.getElementById("messageInput");
-      const body = input.value.trim();
+      const input = $("messageInput");
+      const typed = input.value;
+      const body = typed.trim();
+      const reply = replyToId;
+      if (!body || !currentRoom || sending) return;
 
-      if (!body || !currentRoom) return;
-
-      const button = document.getElementById("sendButton");
-      button.disabled = true;
+      const mine = session;
+      sending = true;
+      $("sendButton").disabled = true;
 
       try {
-        const { error } = await client.rpc("send_room_reply", {
-          p_code: currentRoom,
-          p_name: currentName,
-          p_body: body,
-          p_reply_to_id: replyToId
-        });
-
-        if (error) throw error;
-
-        input.value = "";
-        cancelReply();
-        lastMessageId = "";
-        await loadMessages();
+        await rpc("send_member_message",
+          { ...roomArgs(), p_body: body, p_reply_to_id: reply });
+        if (mine !== session) return;
+        if (input.value === typed) input.value = "";
+        if (replyToId === reply) cancelReply();
+        await pollRoom(mine);
       } catch (error) {
         console.error(error);
-        document.getElementById("chatStatus").textContent =
-          "Não foi possível enviar: " + error.message;
+        if (mine === session) {
+          $("chatStatus").textContent = "NÃ£o foi possÃ­vel enviar: " + error.message;
+        }
       } finally {
-        button.disabled = false;
+        sending = false;
+        $("sendButton").disabled = false;
       }
     }
 
-    function leaveRoom() {
-      if (refreshTimer) {
-        clearInterval(refreshTimer);
-        refreshTimer = null;
-      }
-
+    function leaveRoom(reason) {
+      endCall();
+      resetRoomState();
       currentRoom = "";
       currentName = "";
-      lastMessageId = "";
-      cancelReply();
-      messagesBox.replaceChildren();
       chat.style.display = "none";
       entry.style.display = "block";
-      result.textContent = "Você saiu da sala.";
+      result.textContent = typeof reason === "string" ? reason : "VocÃª saiu da sala.";
     }
 
-    document.getElementById("messageInput").addEventListener(
-      "keydown",
-      event => {
-        if (event.key === "Enter") sendMessage();
-      }
-    );
+    // ---- NotificaÃ§Ãµes (sÃ³ com a pÃ¡gina aberta) ----
 
+    async function enableNotifications() {
+      if (!("Notification" in window)) {
+        $("chatStatus").textContent = "Este navegador nÃ£o suporta notificaÃ§Ãµes.";
+        return;
+      }
+      try {
+        if ("serviceWorker" in navigator) await navigator.serviceWorker.register("sw.js");
+      } catch (error) {
+        console.warn(error);
+      }
+      const answer = await Notification.requestPermission();
+      $("chatStatus").textContent = answer === "granted"
+        ? "NotificaÃ§Ãµes ativadas." : "NotificaÃ§Ãµes bloqueadas no navegador.";
+    }
+
+    async function notify(title, body) {
+      if (!document.hidden || !("Notification" in window) ||
+          Notification.permission !== "granted") return;
+      const options = { body, tag: "jumper" };
+      try {
+        const worker = await navigator.serviceWorker?.getRegistration();
+        if (worker) await worker.showNotification(title, options);
+        else new Notification(title, options);
+      } catch (error) {
+        console.warn(error);
+      }
+    }
+
+    function watchCall(count) {
+      if (!call) {
+        $("callButton").textContent = count
+          ? "ðŸ“ž ENTRAR NA CHAMADA (" + count + ")" : "ðŸ“ž LIGAR PARA A SALA";
+        if (count && lastCallCount === 0) notify("JUMPER", "Chamada iniciada na sala.");
+      }
+      lastCallCount = count;
+    }
+
+    // ---- Chamadas: WebRTC direto entre os participantes (atÃ© 6) ----
+
+    async function startCall() {
+      if (call || startingCall || !currentRoom) return;
+      if (!window.RTCPeerConnection || !navigator.mediaDevices) {
+        $("chatStatus").textContent = "Este navegador nÃ£o suporta chamadas.";
+        return;
+      }
+      startingCall = true;
+      const mine = session;
+      let mic = null;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mic = stream.getAudioTracks()[0];
+      } catch (error) {
+        console.warn(error);
+      }
+      startingCall = false;
+      if (mine !== session) { mic?.stop(); return; }
+
+      call = { id: randomId(), mic, video: null, mode: "", hand: false,
+        peers: new Map(), out: [], ack: [], seen: new Set(), timer: null };
+      $("callPanel").hidden = false;
+      $("callButton").hidden = true;
+      $("tiles").replaceChildren();
+      $("callStatus").textContent = mic ? "" : "Sem microfone: vocÃª sÃ³ vai ouvir.";
+      addTile("me", currentName + " (vocÃª)", true);
+      updateCallButtons();
+      syncCall(call);
+    }
+
+    async function syncCall(active) {
+      if (call !== active) return;
+      const batch = active.out.slice(0, 50);
+      const acked = active.ack.slice();
+
+      try {
+        const data = await rpc("call_sync", {
+          ...roomArgs(), p_call_id: active.id,
+          p_mic: !!active.mic?.enabled, p_video: !!active.video, p_hand: active.hand,
+          p_out: batch, p_ack: acked
+        });
+        if (call !== active) return;
+        active.out.splice(0, batch.length);
+        active.ack.splice(0, acked.length);
+        updatePeers(active, data);
+        for (const signal of data.signals) await handleSignal(active, signal);
+      } catch (error) {
+        if (call !== active) return;
+        console.error(error);
+        if (isExpelled(error) || /Chamada cheia/.test(error.message)) {
+          await endCall();
+          $("chatStatus").textContent = error.message;
+          return;
+        }
+        $("callStatus").textContent = "Reconectando: " + error.message;
+      }
+
+      if (call === active) active.timer = setTimeout(() => syncCall(active), CALL_POLL_MS);
+    }
+
+    function updatePeers(active, data) {
+      const present = new Set(data.peers.map(p => p.id));
+      active.peers.forEach((peer, id) => { if (!present.has(id)) dropPeer(active, id); });
+
+      data.peers.forEach(info => {
+        let peer = active.peers.get(info.id);
+        if (peer && peer.callId !== info.call_id) { dropPeer(active, info.id); peer = null; }
+        // O menor id faz a oferta; assim os dois lados nunca ofertam juntos.
+        if (!peer) peer = createPeer(active, info, data.me < info.id);
+        const tile = peer.tile;
+        tile.label.textContent = info.name + (info.mic ? " ðŸŽ¤" : " ðŸ”‡") +
+          (info.hand ? " âœ‹" : "");
+        tile.box.classList.toggle("novideo", !info.video);
+      });
+    }
+
+    function addTile(key, name, muted) {
+      const box = document.createElement("div");
+      box.className = "tile novideo";
+      box.dataset.peer = key;
+      const video = document.createElement("video");
+      video.autoplay = true;
+      video.playsInline = true;
+      video.muted = muted;
+      video.addEventListener("click", () => {
+        video.play().catch(() => {});
+        video.requestFullscreen?.().catch(() => {});
+      });
+      const label = document.createElement("label");
+      label.textContent = name;
+      box.append(video, label);
+      $("tiles").appendChild(box);
+      return { box, video, label };
+    }
+
+    function createPeer(active, info, offerer) {
+      const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      const peer = { pc, offerer, callId: info.call_id, candidates: [],
+        stream: new MediaStream(), tile: addTile(info.id, info.name, false) };
+      active.peers.set(info.id, peer);
+      const send = data => active.out.push({ to: info.id, to_call: peer.callId, data });
+      peer.send = send;
+
+      pc.onicecandidate = e => { if (e.candidate) send({ candidate: e.candidate.toJSON() }); };
+      pc.ontrack = e => {
+        peer.stream.addTrack(e.track);
+        if (peer.tile.video.srcObject !== peer.stream) {
+          peer.tile.video.srcObject = peer.stream;
+        }
+        peer.tile.video.play().catch(error => {
+          if (error.name !== "NotAllowedError") return;
+          $("callStatus").textContent = "Toque no quadro da pessoa para liberar o Ã¡udio.";
+        });
+      };
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "failed") {
+          $("callStatus").textContent =
+            "Falha na conexÃ£o com " + info.name + " (a rede pode exigir servidor TURN).";
+          if (offerer) offer(peer, true);
+        }
+      };
+
+      if (offerer) {
+        pc.addTransceiver(active.mic || "audio", { direction: "sendrecv" });
+        pc.addTransceiver(active.video || "video", { direction: "sendrecv" });
+        offer(peer, false);
+      }
+      return peer;
+    }
+
+    async function offer(peer, iceRestart) {
+      try {
+        await peer.pc.setLocalDescription(await peer.pc.createOffer({ iceRestart }));
+        peer.send({ description: peer.pc.localDescription.toJSON() });
+      } catch (error) {
+        console.warn(error);
+      }
+    }
+
+    async function handleSignal(active, signal) {
+      if (active.seen.has(signal.id)) { active.ack.push(signal.id); return; }
+      const peer = active.peers.get(signal.from);
+      if (!peer || peer.callId !== signal.from_call) return;
+      active.seen.add(signal.id);
+      active.ack.push(signal.id);
+
+      const { pc } = peer;
+      const { description, candidate } = signal.data;
+      try {
+        if (description) {
+          await pc.setRemoteDescription(description);
+          if (description.type === "offer") {
+            for (const transceiver of pc.getTransceivers()) {
+              transceiver.direction = "sendrecv";
+              const track = transceiver.receiver.track.kind === "audio"
+                ? active.mic : active.video;
+              await transceiver.sender.replaceTrack(track);
+            }
+            await pc.setLocalDescription(await pc.createAnswer());
+            peer.send({ description: pc.localDescription.toJSON() });
+          }
+          for (const c of peer.candidates.splice(0)) await pc.addIceCandidate(c);
+        } else if (candidate) {
+          if (pc.remoteDescription) await pc.addIceCandidate(candidate);
+          else peer.candidates.push(candidate);
+        }
+      } catch (error) {
+        console.warn(error);
+      }
+    }
+
+    function dropPeer(active, id) {
+      const peer = active.peers.get(id);
+      peer.pc.close();
+      peer.tile.box.remove();
+      active.peers.delete(id);
+    }
+
+    function updateCallButtons() {
+      if (!call) return;
+      $("micButton").textContent = !call.mic ? "SEM MICROFONE"
+        : call.mic.enabled ? "ðŸŽ¤ SILENCIAR" : "ðŸ”‡ ATIVAR MIC";
+      $("micButton").disabled = !call.mic;
+      $("camButton").textContent = call.mode === "camera" ? "DESLIGAR CÃ‚MERA" : "ðŸ“· CÃ‚MERA";
+      $("screenButton").textContent = call.mode === "screen" ? "PARAR TELA" : "ðŸ–¥ï¸ TELA";
+      $("screenButton").hidden = !navigator.mediaDevices.getDisplayMedia;
+      $("handButton").textContent = call.hand ? "BAIXAR MÃƒO" : "âœ‹ LEVANTAR MÃƒO";
+    }
+
+    function toggleMic() {
+      if (call?.mic) call.mic.enabled = !call.mic.enabled;
+      updateCallButtons();
+    }
+
+    function toggleHand() {
+      if (call) call.hand = !call.hand;
+      updateCallButtons();
+    }
+
+    async function setVideo(active, track, mode) {
+      active.video?.stop();
+      active.video = track;
+      active.mode = mode;
+      for (const peer of active.peers.values()) {
+        for (const transceiver of peer.pc.getTransceivers()) {
+          if (transceiver.receiver.track.kind === "video") {
+            await transceiver.sender.replaceTrack(track).catch(console.warn);
+          }
+        }
+      }
+      const tile = $("tiles").querySelector('[data-peer="me"]');
+      tile.querySelector("video").srcObject = track ? new MediaStream([track]) : null;
+      tile.classList.toggle("novideo", !track);
+      updateCallButtons();
+    }
+
+    async function toggleVideo(mode, capture) {
+      const active = call;
+      if (!active) return;
+      if (active.mode === mode) return setVideo(active, null, "");
+      try {
+        const stream = await capture();
+        const track = stream.getVideoTracks()[0];
+        if (call !== active) { track.stop(); return; }
+        track.onended = () => {
+          if (call === active && active.video === track) setVideo(active, null, "");
+        };
+        await setVideo(active, track, mode);
+      } catch (error) {
+        $("callStatus").textContent = "NÃ£o foi possÃ­vel abrir: " + error.message;
+      }
+    }
+
+    const toggleCamera = () => toggleVideo("camera", () =>
+      navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } }));
+    const toggleScreen = () => toggleVideo("screen", () =>
+      navigator.mediaDevices.getDisplayMedia({ video: true }));
+
+    async function endCall() {
+      const active = call;
+      if (!active) return;
+      call = null;
+      clearTimeout(active.timer);
+      Array.from(active.peers.keys()).forEach(id => dropPeer(active, id));
+      active.mic?.stop();
+      active.video?.stop();
+      $("tiles").replaceChildren();
+      $("callPanel").hidden = true;
+      $("callButton").hidden = false;
+      if (currentRoom) {
+        await rpc("call_leave", roomArgs()).catch(console.warn);
+      }
+    }
+
+    $("messageInput").addEventListener("keydown", event => {
+      if (event.key === "Enter") sendMessage();
+    });
     authEmail.addEventListener("keydown", event => {
       if (event.key === "Enter") sendLoginCode();
     });
@@ -543,6 +985,7 @@
 
     client.auth.onAuthStateChange((_event, session) => {
       updateAuthUI(session?.user || null);
+      setTimeout(loadMyRooms, 0);
     });
 
     client.auth.getSession().then(({ data, error }) => {
@@ -551,7 +994,7 @@
     }).catch(error => {
       console.error(error);
       accountStatus.textContent =
-        "Não foi possível verificar a conta. Atualize a página.";
+        "NÃ£o foi possÃ­vel verificar a conta. Atualize a pÃ¡gina.";
     });
   </script>
 </body>
