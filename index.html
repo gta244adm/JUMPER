@@ -135,6 +135,26 @@
     #backButton { display:block; }
     .bubble { max-width:84%; }
   }
+  :root { --bg:#0a0d17; --side:#0f1322; --card:#171c30; --line:#262e4a; }
+  body { background:radial-gradient(900px 600px at 100% 0, color-mix(in srgb,var(--accent) 22%,transparent), transparent), var(--bg); font-size:var(--fs,14px); }
+  button { background:var(--accent); transition:transform .1s; } button:active { transform:scale(.96); }
+  button.ghost, button.icon { background:color-mix(in srgb,var(--accent) 16%,var(--card)); color:var(--text); }
+  button.danger { background:#3a1b2a; color:#ff8a9c; } .meta button { background:none; }
+  .mine .bubble { background:color-mix(in srgb,var(--accent) 55%,#111527); color:#fff; }
+  .item.active { background:color-mix(in srgb,var(--accent) 28%,var(--side)); border-color:var(--accent); }
+  #chatHead, #composer { background:color-mix(in srgb,var(--side) 85%,transparent); backdrop-filter:blur(10px); }
+  .sheet { box-shadow:0 30px 90px #000a; }
+  :root.light { --bg:#eef1f8; --side:#fff; --card:#fff; --line:#d5daea; --text:#151a2d; --muted:#596080; }
+  .light input, .light textarea, .light select, .light .card, .light #callPanel, .light #composer .row { background:#f6f7fc; }
+  .light .meta, .light .sender { color:var(--muted); } .light .mine .meta { color:#fff; }
+  .compact .msg { margin-bottom:3px; } .compact .bubble { padding:4px 10px; } .compact .avatar.sm { width:24px; height:24px; }
+  .wall1 #messages { background-image:none; }
+  .wall2 #messages { background-image:linear-gradient(160deg,color-mix(in srgb,var(--accent) 18%,transparent),transparent 60%); }
+  .zen aside { display:none; } .zen #app { grid-template-columns:1fr; }
+  .body a { color:inherit; } .spoiler { background:currentColor; border-radius:4px; cursor:pointer; } .spoiler.show { background:#8883; }
+  .mention { background:#fbbf2455; border-radius:4px; } .big { font-size:34px; }
+  .flash .bubble { outline:2px solid #fbbf24; }
+  #down { position:fixed; right:18px; bottom:96px; z-index:5; }
 </style>
 </head>
 <body>
@@ -156,7 +176,7 @@
     <div class="sep">— ou —</div>
     <input id="guestName" maxlength="30" placeholder="Seu nome">
     <button id="guestButton" class="ghost">ENTRAR COMO VISITANTE</button>
-    <div class="muted">Visitantes só trocam texto. Chamadas, fotos, vídeos, DM e criação de salas exigem e-mail.</div>
+    <div class="muted">Visitantes começam no texto. O dono pode liberar chamadas, fotos e DM.</div>
     <div id="authStatus" role="status" class="muted"></div>
   </div>
 </section>
@@ -435,6 +455,8 @@ async function showAdmin(tab = "users", search = "") {
         { p_user: user.id, p_rank: rank.value ? Number(rank.value) : null })));
       actions.appendChild(rank);
     }
+    if (boss && user.guest) actions.appendChild(button(user.trusted ? "Remover confiança" : "🤝 Tornar confiável", "ghost",
+      () => adminRun("users", () => rpc("jp_admin_set_trusted", { p_user: user.id, p_on: !user.trusted }))));
     if (boss) actions.appendChild(button("Editar", "ghost", () => editUser(user)));
     if (user.can_ban) actions.appendChild(button(user.banned ? "Desbanir do site" : "Banir do site", "danger",
       () => adminRun("users", () => rpc("jp_admin_ban", { p_user: user.id, p_banned: !user.banned }),
@@ -482,10 +504,14 @@ async function showAdmin(tab = "users", search = "") {
       color.type = "color"; color.value = rank.color; color.style.width = "56px";
       line.append(emoji, name, color);
       const power = select([[0, "Só enfeite"], [1, "Moderador"], [2, "Admin do site"]], rank.power);
+      const full = el("input"), fullBox = el("label", "row");
+      full.type = "checkbox"; full.checked = !!rank.trusted; full.style.width = "auto";
+      fullBox.append(full, "Acesso completo (call, fotos, DM)");
+      card.appendChild(fullBox);
       const actions = el("div", "member");
       actions.append(power, button(rank.id ? "Salvar" : "Criar", "", () => adminRun("ranks", () =>
         rpc("jp_admin_save_rank", { p_id: rank.id, p_name: name.value, p_emoji: emoji.value,
-          p_color: color.value, p_power: Number(power.value) }))));
+          p_color: color.value, p_power: Number(power.value), p_trusted: full.checked }))));
       if (rank.id) actions.appendChild(button("Apagar", "danger", () => adminRun("ranks",
         () => rpc("jp_admin_delete_rank", { p_id: rank.id }), "Apagar a patente " + rank.name + "?")));
       card.append(line, actions);
@@ -633,14 +659,17 @@ function enter(authSession) {
   if (entering?.id === id) return entering.promise;
   const promise = (async () => {
     leaveApp();
-    const profile = await rpc("jp_me", { p_name: guestName || null });
+    const profile = await rpc("jp_me", { p_name: guestName || null }).catch(error => {
+      if (!guestName || !/já está em uso|reservado/.test(error.message)) throw error;
+      return rpc("jp_me", { p_name: guestName.slice(0, 25) + " " + Math.floor(1000 + Math.random() * 9000) });
+    });
     guestName = "";
     me = profile;
     $("authScreen").hidden = true;
     $("app").hidden = false;
     renderMe();
     await pollList();
-    if (me.is_new && !me.guest) editProfile();
+    if (me.is_new && !!me.full) editProfile();
   })().catch(error => {
     leaveApp();
     // Visitante recusado (nome repetido, por exemplo): descarta a sessão criada.
@@ -687,9 +716,9 @@ function renderMe() {
   $("myName").replaceChildren(me.name, badge(me.badge));
   $("adminButton").hidden = me.power < 2;
   $("guestNote").hidden = !me.guest;
-  $("mySub").textContent = me.guest ? "Visitante · só texto"
+  $("mySub").textContent = !me.full ? "Visitante · só texto"
     : me.status || (me.username ? "@" + me.username : "Toque na foto para editar");
-  for (const id of ["createButton", "findButton", "attachButton"]) $(id).hidden = me.guest;
+  for (const id of ["createButton", "findButton", "attachButton"]) $(id).hidden = !me.full;
 }
 
 // ---------------------------------------------------------------- lista de conversas
@@ -704,11 +733,11 @@ async function pollList() {
     const data = await rpc("jp_my_rooms");
     if (me?.id !== mine) return;
     for (const r of data) {
-      if (listLoaded && r.last_sender !== me.id && r.last_id > (lastIds.get(r.id) || 0)) {
+      if (listLoaded && r.last_sender !== me.id && r.last_id > (lastIds.get(r.id) || 0) && !prefs.muted.includes(r.id)) {
         beep("message");
         notify(r.title, r.last || "");
       }
-      if (listLoaded && r.calls && !call && !me.guest && !rooms.find(old => old.id === r.id)?.calls) {
+      if (listLoaded && r.calls && !call && !!me.full && !rooms.find(old => old.id === r.id)?.calls) {
         ring();
         toast("📞 Chamada em " + r.title);
         notify(r.title, "Chamada iniciada");
@@ -741,10 +770,11 @@ function renderList() {
   renderedList = signature;
   $("roomList").replaceChildren();
   if (!rooms.length) $("roomList").appendChild(el("div", "muted", "Nenhuma conversa ainda."));
-  for (const r of rooms.filter(x => x.title.toLowerCase().includes(query))) {
+  const pin = x => +prefs.pins.includes(x.id);
+  for (const r of rooms.filter(x => x.title.toLowerCase().includes(query) && (!prefs.unread || x.unread)).sort((a, b) => pin(b) - pin(a))) {
     const item = el("div", "item" + (room?.id === r.id ? " active" : ""));
     const text = el("div", "grow");
-    const title = el("div", "clip", (r.kind === "dm" ? "" : "# ") + r.title);
+    const title = el("div", "clip", (prefs.pins.includes(r.id) ? "📌 " : "") + (prefs.muted.includes(r.id) ? "🔕 " : "") + (r.kind === "dm" ? "" : "# ") + r.title);
     title.style.fontWeight = "700";
     const top = el("div", "row");
     title.classList.add("grow");
@@ -1006,7 +1036,7 @@ async function toJpeg(file, side, square) {
 }
 
 async function sendFile(file) {
-  if (!file || !room || sending || me.guest) return;
+  if (!file || !room || sending || !me.full) return;
   const target = room.id, mine = session, reply = replyTo;
   const input = $("messageInput"), typed = input.value;
   sending = true;
@@ -1068,7 +1098,7 @@ function field(label, value, max, multiline) {
 }
 
 function editProfile() {
-  if (me.guest) return toast("Entre com e-mail para ter foto e bio.");
+  if (!me.full) return toast("Entre com e-mail para ter foto e bio.");
   const name = field("Nome", me.name, 30);
   const username = field("@usuário (para receberem sua DM)", me.username, 20);
   const status = field("Recado", me.status, 60);
@@ -1137,7 +1167,7 @@ async function showProfile(id, username) {
     if (p.status) info.appendChild(el("p", "", p.status));
     nodes.push(info);
     if (p.bio) nodes.push(el("div", "quote body", p.bio));
-    if (p.id !== me.id && !me.guest && !p.guest) {
+    if (p.id !== me.id && me.full && p.full) {
       nodes.push(button("✉ Chamar na DM", "", async () => {
         try {
           const dm = await rpc("jp_open_dm", { p_user: p.id });
@@ -1204,6 +1234,10 @@ function showInfo() {
       (member.owner ? " 🏠" : member.guest ? " (visitante)" : ""));
     label.appendChild(badge(member.badge) || document.createTextNode(""));
     line.append(face, label);
+    if (me.power >= 100 && member.guest) line.appendChild(button(member.trusted ? "Remover confiança" : "🤝 Confiar", "ghost", async () => {
+      try { await rpc("jp_admin_set_trusted", { p_user: member.id, p_on: !member.trusted }); await pollRoom(session); showInfo(); }
+      catch (error) { fail(error); }
+    }));
     if (member.can_mod) {
       const act = (label, action) => button(label, "ghost", async () => {
         if (!confirm(label + " " + member.name + "?")) return;
@@ -1267,12 +1301,12 @@ async function notify(title, body) {
 // ---------------------------------------------------------------- chamadas WebRTC (até 6)
 
 function updateCallButton(count) {
-  $("callButton").hidden = me.guest || !!call;
+  $("callButton").hidden = !me.full || !!call;
   $("callButton").textContent = count ? "📞 Entrar (" + count + ")" : "📞 Ligar";
 }
 
 async function startCall() {
-  if (call || startingCall || !room || me.guest) return;
+  if (call || startingCall || !room || !me.full) return;
   stopRing();
   if (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia) {
     return toast("Este navegador não suporta chamadas (precisa de HTTPS; Opera Mini não serve).");
@@ -1560,7 +1594,7 @@ async function endCall() {
   active.video?.stop();
   $("tiles").replaceChildren();
   $("callPanel").hidden = true;
-  $("callButton").hidden = !me || me.guest;
+  $("callButton").hidden = !me || !me.full;
   $("empty").hidden = !!room;
   await rpc("jp_call_leave", { p_room: active.room }).catch(console.warn);
 }
@@ -1619,6 +1653,174 @@ client.auth.onAuthStateChange((_event, authSession) => setTimeout(() => {
   if (!authSession) { if (me) leaveApp(); return; }
   if (!guestName) enter(authSession);
 }, 0));
+</script>
+<script>
+// ---------------------------------------------------------------- extras (preferências ficam neste navegador)
+const PREF_KEY = "pager_prefs";
+var prefs = { pins: [], muted: [], saved: [], drafts: {}, theme: 0, color: 0, font: 1, wall: 0, compact: false, zen: false, unread: false, ptt: false };
+try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREF_KEY))); $("guestName").value = localStorage.getItem("pager_guest") || ""; } catch (e) { console.warn(e); }
+const COLORS = ["#7c5cff", "#0d9488", "#db2777", "#2563eb", "#ea580c"];
+const save = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (e) { console.warn(e); } };
+function apply() {
+  const root = document.documentElement;
+  root.style.setProperty("--accent", COLORS[prefs.color]);
+  root.style.setProperty("--fs", [12, 14, 17][prefs.font] + "px");
+  root.className = [prefs.theme && "light", prefs.compact && "compact", prefs.zen && "zen", "wall" + prefs.wall].filter(Boolean).join(" ");
+  save(); renderedList = ""; if (me) renderList();
+}
+const flip = (list, id) => { const i = list.indexOf(id); i < 0 ? list.push(id) : list.splice(i, 1); apply(); };
+const copy = text => navigator.clipboard.writeText(text).then(() => toast("Copiado."), fail);
+const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+
+function format(node, text) {
+  node.replaceChildren();
+  for (const part of text.split(/(https?:\/\/\S+|\*\*[^*]+\*\*|`[^`]+`|\|\|[^|]+\|\||\b_[^_]+_\b|@[\p{L}\d_]+)/u)) {
+    let out = part;
+    if (/^https?:/.test(part)) { out = el("a", "", part); out.href = part; out.target = "_blank"; out.rel = "noopener noreferrer"; }
+    else if (/^\*\*.+\*\*$/.test(part)) out = el("b", "", part.slice(2, -2));
+    else if (/^`.+`$/.test(part)) out = el("code", "", part.slice(1, -1));
+    else if (/^\|\|.+\|\|$/.test(part)) { out = el("span", "spoiler", part.slice(2, -2)); out.onclick = e => e.target.classList.toggle("show"); }
+    else if (/^_.+_$/.test(part)) out = el("i", "", part.slice(1, -1));
+    else if (/^@./.test(part)) out = el("span", "mention", part);
+    node.append(out);
+  }
+}
+const baseNode = messageNode;
+messageNode = message => {
+  const row = baseNode(message), body = row.querySelector(".body"), meta = row.querySelector(".meta");
+  if (body) { format(body, message.body); if (/^(\p{Extended_Pictographic}\uFE0F?){1,3}$/u.test(message.body)) body.classList.add("big"); }
+  const quote = row.querySelector(".quote");
+  if (quote) quote.onclick = () => {
+    const target = $("messages").querySelector('[data-id="' + message.reply_to_id + '"]');
+    if (!target) return toast("Mensagem fora do histórico carregado.");
+    target.scrollIntoView({ block: "center" }); target.classList.add("flash"); setTimeout(() => target.classList.remove("flash"), 1500);
+  };
+  if (message.body) meta.prepend(button("Copiar", "", () => copy(message.body)),
+    button("Salvar", "", () => { prefs.saved.push(message.name + ": " + message.body); save(); toast("Guardada nas salvas."); }));
+  row.ondblclick = () => startReply(message);
+  const img = row.querySelector("img.media");
+  if (img) img.onclick = () => { const big = el("img", "media"); big.src = img.src; big.style.maxHeight = "75dvh"; openModal("Imagem", big); };
+  return row;
+};
+
+const baseOpen = openRoom;
+openRoom = async id => { await baseOpen(id); if (room?.id === id) $("messageInput").value = prefs.drafts[id] || ""; };
+$("messageInput").addEventListener("input", e => {
+  e.target.value = e.target.value.replace(/:\)/g, "🙂").replace(/:D/g, "😄").replace(/<3/g, "❤️");
+  if (room) { prefs.drafts[room.id] = e.target.value; save(); }
+  const n = e.target.value.length; $("status").textContent = n > 800 ? n + "/1000" : "";
+});
+function commands() {
+  const input = $("messageInput"), text = input.value.trim();
+  const map = { "/shrug": () => "¯\\_(ツ)_/¯", "/dado": () => "🎲 " + (1 + Math.floor(Math.random() * 6)),
+    "/moeda": () => Math.random() < .5 ? "🪙 Cara" : "🪙 Coroa" };
+  if (map[text]) input.value = map[text]();
+  if (room) { delete prefs.drafts[room.id]; save(); }
+}
+document.addEventListener("click", e => { if (e.target.id === "sendButton") commands(); }, true);
+document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "messageInput") commands(); }, true);
+
+const tool = (text, title, action, where, before) => { const b = button(text, "icon", action); b.title = title; where.insertBefore(b, before || null); return b; };
+tool("😊", "Emojis", () => {
+  const grid = el("div", "member");
+  for (const emoji of "😀😂😍😎😭😡👍👎🙏🔥🎉❤️💀👀🤝🎮".match(/\p{Extended_Pictographic}\uFE0F?/gu))
+    grid.append(button(emoji, "icon", () => { $("messageInput").value += emoji; closeModal(); $("messageInput").focus(); }));
+  openModal("Emojis", grid);
+}, $("sendButton").parentNode, $("messageInput"));
+
+tool("🔍", "Buscar na conversa", () => {
+  const q = field("Buscar nas mensagens carregadas", "", 60), out = el("div", "stack");
+  q.input.oninput = () => out.replaceChildren(...(roomData?.messages || [])
+    .filter(m => q.input.value && m.body.toLowerCase().includes(q.input.value.toLowerCase()))
+    .map(m => el("div", "card", m.name + ": " + m.body)));
+  openModal("Buscar", q.wrap, out); q.input.focus();
+}, $("chatHead"), $("infoButton"));
+
+tool("⋯", "Opções da conversa", () => {
+  if (!room) return;
+  const id = room.id, nodes = [
+    button("📌 Fixar / desafixar", "ghost", () => flip(prefs.pins, id)),
+    button("🔕 Silenciar / reativar", "ghost", () => flip(prefs.muted, id)),
+    button("⬇ Exportar conversa (.txt)", "ghost", () => {
+      const link = el("a"); link.download = "conversa.txt";
+      link.href = URL.createObjectURL(new Blob([(roomData?.messages || []).map(m => "[" + new Date(m.created_at).toLocaleString("pt-BR") + "] " + m.name + ": " + m.body).join("\n")]));
+      link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    })];
+  if (roomData?.code) nodes.push(button("🔗 Copiar link de convite", "ghost", () => copy(location.origin + location.pathname + "?sala=" + roomData.code)));
+  openModal("Conversa", ...nodes);
+}, $("chatHead"), $("infoButton"));
+
+$("createButton").parentNode.after(button("✨ Personalizar", "ghost", function menu() {
+  const item = (label, action) => button(label, "ghost", () => { action(); apply(); });
+  openModal("Personalizar",
+    item("🌗 Tema claro / escuro", () => prefs.theme ^= 1),
+    item("🎨 Próxima cor", () => prefs.color = (prefs.color + 1) % COLORS.length),
+    item("🔠 Tamanho da letra", () => prefs.font = (prefs.font + 1) % 3),
+    item("🖼 Trocar fundo", () => prefs.wall = (prefs.wall + 1) % 3),
+    item("📏 Modo compacto", () => prefs.compact = !prefs.compact),
+    item("🧘 Modo foco (Alt+Z)", () => prefs.zen = !prefs.zen),
+    item("📬 Só não lidas (liga/desliga)", () => prefs.unread = !prefs.unread),
+    item("🎙 Aperte espaço para falar (liga/desliga)", () => { prefs.ptt = !prefs.ptt; toast(prefs.ptt ? "Ligado: silencie o mic e segure espaço." : "Desligado."); }),
+    button("⭐ Mensagens salvas", "ghost", () => openModal("Salvas", ...prefs.saved.map(t => el("div", "card", t)),
+      button("Limpar", "danger", () => { prefs.saved = []; save(); closeModal(); }))));
+}));
+
+const down = button("↓", "icon", () => $("messages").scrollTop = $("messages").scrollHeight);
+down.id = "down"; down.hidden = true; $("chat").append(down);
+$("messages").addEventListener("scroll", () => { const m = $("messages"); down.hidden = m.scrollHeight - m.scrollTop - m.clientHeight < 200; });
+
+const drop = file => { if (file && me?.full) sendFile(file); else if (file) toast("Peça acesso de confiável para enviar arquivos."); };
+$("messageInput").addEventListener("paste", e => { const f = e.clipboardData.files[0]; if (f) { e.preventDefault(); drop(f); } });
+$("chat").addEventListener("dragover", e => e.preventDefault());
+$("chat").addEventListener("drop", e => { e.preventDefault(); drop(e.dataTransfer.files[0]); });
+
+let held = null;
+const release = () => { if (held) { held.enabled = false; held = null; updateCallButtons(); } };
+addEventListener("keyup", e => { if (e.code === "Space") release(); });
+addEventListener("blur", release);
+addEventListener("keydown", e => {
+  if (!me) return;
+  if (prefs.ptt && e.code === "Space" && !typing() && call?.mic && !call.mic.enabled) { e.preventDefault(); held = call.mic; held.enabled = true; updateCallButtons(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("search").focus(); }
+  else if (e.key === "Escape") { if (!$("modal").hidden) closeModal(); else if (room) { closeRoom(); renderList(); } }
+  else if (e.altKey && e.code === "KeyZ") { prefs.zen = !prefs.zen; apply(); }
+  else if (e.altKey && /^Arrow(Up|Down)$/.test(e.key) && rooms.length) {
+    e.preventDefault();
+    const i = rooms.findIndex(r => r.id === room?.id);
+    openRoom(rooms[(i + (e.key === "ArrowDown" ? 1 : rooms.length - 1) + rooms.length) % rooms.length].id);
+  }
+});
+
+const baseList = pollList;
+pollList = async () => {
+  await baseList();
+  if (!me) return;
+  const unread = rooms.reduce((n, r) => n + (r.id === room?.id ? 0 : r.unread), 0);
+  document.title = (unread ? "(" + unread + ") " : "") + "PAGER";
+  try {
+    const access = await rpc("jp_access");
+    if (me && (access.full !== me.full || access.power !== me.power)) {
+      Object.assign(me, access); renderMe(); if (room) updateCallButton(roomData?.calls);
+      toast(me.full ? "🤝 Acesso completo liberado!" : "Seu acesso foi alterado.");
+    }
+  } catch (e) { console.warn(e); }
+};
+
+let callStart = 0;
+setInterval(() => {
+  if (!call) { callStart = 0; return; }
+  callStart ||= Date.now();
+  const s = Math.floor((Date.now() - callStart) / 1000);
+  $("callTitle").textContent = "Em chamada · " + String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+}, 1000);
+addEventListener("offline", () => toast("Sem internet."));
+addEventListener("online", () => toast("Conectado de novo."));
+$("guestButton").addEventListener("click", () => { try { localStorage.setItem("pager_guest", $("guestName").value.trim()); } catch (e) { console.warn(e); } });
+const hour = new Date().getHours();
+$("empty").querySelector("p").textContent = (hour < 12 ? "Bom dia" : hour < 18 ? "Boa tarde" : "Boa noite") + "! Escolha uma conversa, entre numa sala ou abra uma DM.";
+const invite = new URLSearchParams(location.search).get("sala");
+if (invite) $("joinCode").value = invite.slice(0, 8).toUpperCase();
+apply();
 </script>
 </body>
 </html>
