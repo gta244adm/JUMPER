@@ -103,6 +103,30 @@
   #toast { position:fixed; left:50%; bottom:90px; transform:translateX(-50%); z-index:20; background:#2d2550;
     border:1px solid var(--accent); border-radius:12px; padding:10px 16px; max-width:90vw; }
 
+  aside header { background:linear-gradient(180deg, #1d1838, transparent); }
+  #search { border-radius:999px; }
+  .item { margin-bottom:3px; border:1px solid transparent; transition:background .15s, border-color .15s; }
+  .item.active { border-color:#4b3a8c; background:linear-gradient(135deg, #2c2258, #211a40); }
+  .time { font-size:11px; color:var(--muted); margin-left:6px; flex:none; }
+  #messages { background-image:radial-gradient(#8b5cf612 1px, transparent 1px); background-size:22px 22px; }
+  .day { display:flex; align-items:center; gap:10px; color:var(--muted); font-size:11px; font-weight:700; margin:14px 0; }
+  .day::before, .day::after { content:""; flex:1; height:1px; background:var(--line); }
+  .bubble { box-shadow:0 4px 14px #0004; animation:pop .18s ease-out; }
+  .msg.cont { margin-top:-8px; }
+  .msg.cont .sender { display:none; }
+  .msg.cont > .avatar { visibility:hidden; }
+  @keyframes pop { from { opacity:0; transform:translateY(6px); } }
+  #composer .row { background:#0d0b18; border:1px solid var(--line); border-radius:999px; padding:4px; }
+  #composer #replyBar { border-radius:14px; }
+  #composer input { border:0; background:none; }
+  #composer input:focus-visible { outline:none; }
+  #composer .row:focus-within { border-color:var(--accent); }
+  #sendButton { width:42px; height:42px; padding:0; flex:none; border-radius:50%; font-size:18px; }
+  #guestNote { text-align:center; font-size:12px; color:#d9c8ff; background:#8b5cf61f; padding:6px 12px; }
+  .authCard { animation:pop .35s ease-out; border-color:#4b3a8c; }
+  button:focus-visible, input:focus-visible { outline:2px solid var(--accent2); outline-offset:1px; }
+  @media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; } }
+
   @media (max-width:760px) {
     #app { grid-template-columns:1fr; grid-template-rows:minmax(0, 1fr); }
     #app main { display:none; }
@@ -157,6 +181,7 @@
         <button id="findButton" class="ghost grow">✉ Nova DM</button>
       </div>
     </div>
+    <div style="padding:8px 12px 0"><input id="search" placeholder="🔎 Procurar conversa" autocomplete="off"></div>
     <div id="roomList"></div>
   </aside>
 
@@ -183,6 +208,7 @@
         <button id="callButton">📞</button>
         <button id="infoButton" class="icon" title="Detalhes">☰</button>
       </div>
+      <div id="guestNote" hidden>👤 Modo visitante: você só vê mensagens enviadas depois que entrou.</div>
       <div id="messages" aria-live="polite"></div>
       <div id="status" class="muted" role="status"></div>
       <div id="composer">
@@ -194,7 +220,7 @@
           <button id="attachButton" class="icon" title="Foto ou vídeo">📎</button>
           <input id="fileInput" type="file" accept="image/*,video/mp4,video/webm,video/quicktime" hidden>
           <input id="messageInput" maxlength="1000" placeholder="Mensagem" autocomplete="off">
-          <button id="sendButton">Enviar</button>
+          <button id="sendButton" title="Enviar" aria-label="Enviar">➤</button>
         </div>
       </div>
     </div>
@@ -617,6 +643,11 @@ function enter(authSession) {
     if (me.is_new && !me.guest) editProfile();
   })().catch(error => {
     leaveApp();
+    // Visitante recusado (nome repetido, por exemplo): descarta a sessão criada.
+    if (authSession.user.is_anonymous) {
+      guestName = "";
+      client.auth.signOut().catch(console.warn);
+    }
     $("authStatus").textContent = "Erro ao carregar: " + error.message;
     console.error(error);
   }).finally(() => { if (entering?.id === id) entering = null; });
@@ -643,6 +674,7 @@ function leaveApp() {
 async function signOut() {
   if (me?.guest && !confirm("Sair? A identidade de visitante será perdida.")) return;
   await endCall();
+  if (me?.guest) await rpc("jp_guest_leave").catch(console.warn);
   const { error } = await client.auth.signOut();
   if (error) return fail(error);
   leaveApp();
@@ -654,12 +686,15 @@ function renderMe() {
   $("myAvatar").replaceChildren(node);
   $("myName").replaceChildren(me.name, badge(me.badge));
   $("adminButton").hidden = me.power < 2;
+  $("guestNote").hidden = !me.guest;
   $("mySub").textContent = me.guest ? "Visitante · só texto"
     : me.status || (me.username ? "@" + me.username : "Toque na foto para editar");
   for (const id of ["createButton", "findButton", "attachButton"]) $(id).hidden = me.guest;
 }
 
 // ---------------------------------------------------------------- lista de conversas
+
+const clock = at => new Date(at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 
 async function pollList() {
   clearTimeout(listTimer);
@@ -700,17 +735,22 @@ async function pollList() {
 
 let renderedList = "";
 function renderList() {
-  const signature = JSON.stringify([rooms, room?.id]);
+  const query = $("search").value.trim().toLowerCase();
+  const signature = JSON.stringify([rooms, room?.id, query]);
   if (signature === renderedList && $("roomList").childElementCount) return;
   renderedList = signature;
   $("roomList").replaceChildren();
   if (!rooms.length) $("roomList").appendChild(el("div", "muted", "Nenhuma conversa ainda."));
-  for (const r of rooms) {
+  for (const r of rooms.filter(x => x.title.toLowerCase().includes(query))) {
     const item = el("div", "item" + (room?.id === r.id ? " active" : ""));
     const text = el("div", "grow");
     const title = el("div", "clip", (r.kind === "dm" ? "" : "# ") + r.title);
     title.style.fontWeight = "700";
-    text.append(title, el("div", "muted clip", (r.calls ? "🔊 chamada · " : "") + (r.last || "Sem mensagens")));
+    const top = el("div", "row");
+    title.classList.add("grow");
+    top.appendChild(title);
+    if (r.last_at) top.appendChild(el("span", "time", clock(r.last_at)));
+    text.append(top, el("div", "muted clip", (r.calls ? "🔊 chamada · " : "") + (r.last || "Sem mensagens")));
     item.append(avatar(r.title, r.avatar_path, r.online), text);
     if (r.unread && room?.id !== r.id) item.appendChild(el("span", "badge", r.unread));
     item.addEventListener("click", () => openRoom(r.id));
@@ -802,7 +842,7 @@ async function renderMessages(data, mine) {
   if (mine !== session) return;
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 90;
   const old = new Map(Array.from(box.querySelectorAll(".msg"), n => [n.dataset.id, n]));
-  box.querySelector(".muted")?.remove();
+  box.querySelectorAll(":scope > .muted, :scope > .day").forEach(n => n.remove());
   let previous = null;
   for (const message of data.messages) {
     const id = String(message.id);
@@ -820,6 +860,17 @@ async function renderMessages(data, mine) {
     previous = node;
   }
   old.forEach(node => node.remove());
+  const today = new Date().toDateString();
+  let before = null;
+  Array.from(box.querySelectorAll(":scope > .msg")).forEach((node, i) => {
+    const message = data.messages[i], at = new Date(message.created_at);
+    const newDay = !before || at.toDateString() !== new Date(before.created_at).toDateString();
+    if (newDay) box.insertBefore(el("div", "day", at.toDateString() === today
+      ? "Hoje" : at.toLocaleDateString("pt-BR", { day: "2-digit", month: "long" })), node);
+    node.classList.toggle("cont", !newDay && before.sender_id === message.sender_id &&
+      at - new Date(before.created_at) < 3 * 60 * 1000);
+    before = message;
+  });
   if (!data.messages.length) box.appendChild(el("div", "muted", "Nenhuma mensagem. Diga oi 👋"));
   if (nearBottom) box.scrollTop = box.scrollHeight;
 }
@@ -1533,6 +1584,7 @@ on("changeEmailButton", () => {
 });
 on("guestButton", enterAsGuest);
 on("signOutButton", signOut);
+$("search").addEventListener("input", renderList);
 on("muteButton", toggleSound);
 on("adminButton", () => showAdmin());
 $("muteButton").textContent = soundOn ? "🔊" : "🔇";
