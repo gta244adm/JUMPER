@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b0a14">
-<title>JUMPER — Private Network</title>
+<title>PAGER — Private Network</title>
 <style>
   :root {
     --bg:#0b0a14; --side:#12101f; --card:#19162a; --line:#2a2544; --text:#f3f1ff;
@@ -23,6 +23,9 @@
   button.ghost { background:#241f3b; }
   button.danger { background:#3a1b2a; color:#ff8a9c; }
   button.icon { width:40px; height:40px; padding:0; flex:none; border-radius:50%; background:#241f3b; font-size:17px; }
+  select { font:inherit; color:inherit; background:#0d0b18; border:1px solid var(--line); border-radius:12px; padding:9px; }
+  .rank { font-size:10px; font-weight:800; border:1px solid; border-radius:20px; padding:0 7px; margin-left:6px; white-space:nowrap; }
+  .card { background:#100e1c; border:1px solid var(--line); border-radius:14px; padding:11px; }
   input, textarea { width:100%; background:#0d0b18; border:1px solid var(--line); border-radius:12px;
     padding:11px 13px; outline:none; }
   input:focus, textarea:focus { border-color:var(--accent); }
@@ -114,7 +117,7 @@
 
 <section id="authScreen">
   <div class="authCard stack">
-    <div class="logo">JUMPER</div>
+    <div class="logo">PAGER</div>
     <div class="muted" style="text-align:center">PRIVATE COMMUNICATION NETWORK</div>
     <div id="emailStep" class="stack">
       <input id="authEmail" type="email" autocomplete="email" placeholder="Seu e-mail">
@@ -139,6 +142,8 @@
     <header class="row">
       <div id="myAvatar"></div>
       <div class="grow"><div id="myName" class="clip" style="font-weight:700"></div><div id="mySub" class="muted clip"></div></div>
+      <button id="adminButton" class="icon" title="Painel do site" hidden>⚙️</button>
+      <button id="muteButton" class="icon" title="Sons">🔊</button>
       <button id="notifyButton" class="icon" title="Notificações">🔔</button>
       <button id="signOutButton" class="icon" title="Sair da conta">⏻</button>
     </header>
@@ -169,7 +174,7 @@
       </div>
       <div id="callStatus" class="muted" role="status"></div>
     </div>
-    <div id="empty"><div class="logo">JUMPER</div><p>Escolha uma conversa, entre numa sala ou abra uma DM.</p></div>
+    <div id="empty"><div class="logo">PAGER</div><p>Escolha uma conversa, entre numa sala ou abra uma DM.</p></div>
     <div id="chat" hidden>
       <div id="chatHead">
         <button id="backButton" class="icon">←</button>
@@ -264,7 +269,7 @@ function toast(text) {
   toastTimer = setTimeout(() => $("toast").hidden = true, 4000);
 }
 
-const fail = error => { console.error(error); toast(error.message || String(error)); };
+const fail = error => { console.error(error); beep("error"); toast(error.message || String(error)); };
 
 const avatarUrl = path => path ? client.storage.from("jp-avatars").getPublicUrl(path).data.publicUrl : "";
 
@@ -279,6 +284,214 @@ function avatar(name, path, online, size = "") {
     node.appendChild(img);
   }
   return node;
+}
+
+// ---------------------------------------------------------------- sons (gerados na hora, sem arquivos)
+
+const SOUND_KEY = "jumper_sound";
+let soundOn = true, audioContext = null, ringTimer = null;
+try { soundOn = localStorage.getItem(SOUND_KEY) !== "off"; } catch (error) { console.warn(error); }
+
+const SOUNDS = {
+  message: [[880, 0], [1175, .09]],
+  sent: [[620, 0]],
+  join: [[523, 0], [659, .1], [784, .2]],
+  leave: [[659, 0], [440, .12]],
+  ring: [[740, 0], [988, .18], [740, .36], [988, .54]],
+  error: [[220, 0], [180, .12]]
+};
+
+// O navegador só libera áudio depois de um toque na página.
+function unlockAudio() {
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!Context) return;
+  audioContext ||= new Context();
+  if (audioContext.state === "suspended") audioContext.resume().catch(console.warn);
+}
+document.addEventListener("pointerdown", unlockAudio);
+document.addEventListener("keydown", unlockAudio);
+
+function beep(name) {
+  if (!soundOn || audioContext?.state !== "running") return;
+  for (const [frequency, delay] of SOUNDS[name]) {
+    const start = audioContext.currentTime + delay;
+    const tone = audioContext.createOscillator(), gain = audioContext.createGain();
+    tone.frequency.value = frequency;
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.exponentialRampToValueAtTime(0.14, start + .02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + .16);
+    tone.connect(gain).connect(audioContext.destination);
+    tone.start(start);
+    tone.stop(start + .18);
+  }
+}
+
+function stopRing() { clearInterval(ringTimer); ringTimer = null; }
+function ring() {
+  stopRing();
+  let left = 5;
+  beep("ring");
+  ringTimer = setInterval(() => { if (--left <= 0 || call) stopRing(); else beep("ring"); }, 2000);
+}
+
+function toggleSound() {
+  soundOn = !soundOn;
+  try { localStorage.setItem(SOUND_KEY, soundOn ? "on" : "off"); } catch (error) { console.warn(error); }
+  if (!soundOn) stopRing();
+  $("muteButton").textContent = soundOn ? "🔊" : "🔇";
+  unlockAudio();
+  beep("sent");
+}
+
+// ---------------------------------------------------------------- patentes e painel do site
+
+function badge(data) {
+  if (!data) return "";
+  const node = el("span", "rank", data.emoji + " " + data.name);
+  node.style.color = data.color;
+  node.style.borderColor = data.color;
+  return node;
+}
+
+function select(options, value) {
+  const node = el("select");
+  for (const [key, label] of options) node.add(new Option(label, key));
+  node.value = String(value ?? "");
+  return node;
+}
+
+// Executa uma ação do painel e redesenha a aba.
+async function adminRun(tab, action, question) {
+  if (question && !confirm(question)) return;
+  try {
+    await action();
+    await showAdmin(tab);
+  } catch (error) { fail(error); }
+}
+
+async function showAdmin(tab = "users", search = "") {
+  let data;
+  try { data = await rpc("jp_admin_overview"); } catch (error) { return fail(error); }
+  const boss = me.power >= 100;
+  const tabs = el("div", "row");
+  const names = [["users", "Pessoas"], ["rooms", "Salas"]];
+  if (boss) names.push(["ranks", "Patentes"], ["config", "Config"]);
+  for (const [key, label] of names) {
+    tabs.appendChild(button(label, key === tab ? "grow" : "ghost grow", () => showAdmin(key)));
+  }
+  const list = el("div", "stack");
+  const nodes = [tabs];
+
+  if (tab === "users") {
+    const query = field("Buscar por nome, @usuário ou e-mail", search, 60);
+    const draw = () => {
+      const text = query.input.value.toLowerCase();
+      list.replaceChildren(...data.users.filter(u =>
+        [u.name, u.username, u.email].join(" ").toLowerCase().includes(text)).slice(0, 60).map(userCard));
+    };
+    query.input.addEventListener("input", draw);
+    nodes.push(query.wrap);
+    draw();
+  }
+
+  function userCard(user) {
+    const card = el("div", "card stack");
+    const head = el("div", "member");
+    const who = el("div", "grow");
+    who.append(el("div", "", (user.banned ? "⛔ " : "") + user.name), el("div", "muted",
+      [user.username && "@" + user.username, user.email, user.guest && "visitante"].filter(Boolean).join(" · ")));
+    head.append(avatar(user.name, user.avatar_path, false, "sm"), who, badge(user.badge));
+    card.appendChild(head);
+    const actions = el("div", "member");
+    if (boss && user.badge?.name !== "Dono") {
+      const rank = select([["", "Sem patente"], ...data.ranks.map(r => [r.id, r.emoji + " " + r.name])], user.rank_id);
+      rank.addEventListener("change", () => adminRun("users", () => rpc("jp_admin_set_rank",
+        { p_user: user.id, p_rank: rank.value ? Number(rank.value) : null })));
+      actions.appendChild(rank);
+    }
+    if (boss) actions.appendChild(button("Editar", "ghost", () => editUser(user)));
+    if (user.can_ban) actions.appendChild(button(user.banned ? "Desbanir do site" : "Banir do site", "danger",
+      () => adminRun("users", () => rpc("jp_admin_ban", { p_user: user.id, p_banned: !user.banned }),
+        (user.banned ? "Desbanir " : "Banir do site ") + user.name + "?")));
+    card.appendChild(actions);
+    return card;
+  }
+
+  if (tab === "rooms") {
+    for (const item of data.rooms) {
+      const card = el("div", "card stack");
+      card.append(el("div", "", "# " + item.name), el("div", "muted",
+        item.code + " · dono: " + item.owner_name + " · " + item.members + " membros"));
+      const actions = el("div", "member");
+      actions.appendChild(button("Entrar", "ghost", async () => {
+        try {
+          await rpc("jp_admin_enter", { p_room: item.id });
+          await pollList();
+          await openRoom(item.id);
+        } catch (error) { fail(error); }
+      }));
+      if (boss) {
+        actions.append(button("Renomear", "ghost", () => {
+          const name = prompt("Novo nome da sala", item.name);
+          if (name) adminRun("rooms", () => rpc("jp_admin_rename_room", { p_room: item.id, p_name: name }));
+        }), button("Apagar sala", "danger", () => adminRun("rooms", async () => {
+          await removeFiles(await rpc("jp_clear_room", { p_room: item.id }));
+          await rpc("jp_admin_delete_room", { p_room: item.id });
+          await pollList();
+        }, "Apagar a sala " + item.name + " e todas as mensagens?")));
+      }
+      card.appendChild(actions);
+      list.appendChild(card);
+    }
+    if (!data.rooms.length) list.appendChild(el("div", "muted", "Nenhuma sala."));
+  }
+
+  if (tab === "ranks") {
+    for (const rank of [...data.ranks, { id: null, name: "", emoji: "✨", color: "#c084fc", power: 0 }]) {
+      const card = el("div", "card stack");
+      const line = el("div", "row");
+      const emoji = el("input"), name = el("input"), color = el("input");
+      emoji.value = rank.emoji; emoji.maxLength = 4; emoji.style.width = "64px";
+      name.value = rank.name; name.maxLength = 20; name.placeholder = "Nova patente";
+      color.type = "color"; color.value = rank.color; color.style.width = "56px";
+      line.append(emoji, name, color);
+      const power = select([[0, "Só enfeite"], [1, "Moderador"], [2, "Admin do site"]], rank.power);
+      const actions = el("div", "member");
+      actions.append(power, button(rank.id ? "Salvar" : "Criar", "", () => adminRun("ranks", () =>
+        rpc("jp_admin_save_rank", { p_id: rank.id, p_name: name.value, p_emoji: emoji.value,
+          p_color: color.value, p_power: Number(power.value) }))));
+      if (rank.id) actions.appendChild(button("Apagar", "danger", () => adminRun("ranks",
+        () => rpc("jp_admin_delete_rank", { p_id: rank.id }), "Apagar a patente " + rank.name + "?")));
+      card.append(line, actions);
+      list.appendChild(card);
+    }
+  }
+
+  if (tab === "config") {
+    const turn = field("URL do TURN (Metered)", data.turn_url, 300);
+    list.append(turn.wrap, button("Salvar", "", () => adminRun("config", async () => {
+      await rpc("jp_admin_set_turn", { p_url: turn.input.value });
+      toast("Salvo.");
+    })));
+  }
+  openModal("Painel do site", ...nodes, list);
+}
+
+function editUser(user) {
+  const name = field("Nome", user.name, 30);
+  const status = field("Recado", user.status, 60);
+  const bio = field("Bio", user.bio, 300, true);
+  const remove = el("input");
+  remove.type = "checkbox";
+  remove.style.width = "auto";
+  const check = el("label", "row");
+  check.append(remove, el("span", "", "Remover a foto"));
+  openModal("Editar " + user.name, name.wrap, status.wrap, bio.wrap, check,
+    button("SALVAR", "", () => adminRun("users", async () => {
+      const old = await rpc("jp_admin_edit_user", { p_user: user.id, p_name: name.input.value,
+        p_bio: bio.input.value, p_status: status.input.value, p_remove_avatar: remove.checked });
+      if (old) await client.storage.from("jp-avatars").remove([old]);
+    })));
 }
 
 // ---------------------------------------------------------------- login
@@ -378,7 +591,9 @@ async function enterAsGuest() {
     if (error) throw error;
     await enter(data.session);
   } catch (error) {
-    $("authStatus").textContent = "Não foi possível entrar: " + error.message;
+    $("authStatus").textContent = /anonymous sign-ins are disabled/i.test(error.message)
+      ? "Entrada de visitante desligada. O dono precisa ativar \"Allow anonymous sign-ins\" no Supabase."
+      : "Não foi possível entrar: " + error.message;
   } finally {
     $("guestButton").disabled = false;
   }
@@ -401,6 +616,7 @@ function enter(authSession) {
     await pollList();
     if (me.is_new && !me.guest) editProfile();
   })().catch(error => {
+    leaveApp();
     $("authStatus").textContent = "Erro ao carregar: " + error.message;
     console.error(error);
   }).finally(() => { if (entering?.id === id) entering = null; });
@@ -409,6 +625,7 @@ function enter(authSession) {
 }
 
 function leaveApp() {
+  stopRing();
   if (call) endCall();
   closeRoom();
   closeModal();
@@ -435,7 +652,8 @@ function renderMe() {
   const node = avatar(me.name, me.avatar_path, true);
   node.addEventListener("click", editProfile);
   $("myAvatar").replaceChildren(node);
-  $("myName").textContent = me.name;
+  $("myName").replaceChildren(me.name, badge(me.badge));
+  $("adminButton").hidden = me.power < 2;
   $("mySub").textContent = me.guest ? "Visitante · só texto"
     : me.status || (me.username ? "@" + me.username : "Toque na foto para editar");
   for (const id of ["createButton", "findButton", "attachButton"]) $(id).hidden = me.guest;
@@ -451,7 +669,15 @@ async function pollList() {
     const data = await rpc("jp_my_rooms");
     if (me?.id !== mine) return;
     for (const r of data) {
-      if (listLoaded && r.unread && r.last_id > (lastIds.get(r.id) || 0)) notify(r.title, r.last || "");
+      if (listLoaded && r.last_sender !== me.id && r.last_id > (lastIds.get(r.id) || 0)) {
+        beep("message");
+        notify(r.title, r.last || "");
+      }
+      if (listLoaded && r.calls && !call && !me.guest && !rooms.find(old => old.id === r.id)?.calls) {
+        ring();
+        toast("📞 Chamada em " + r.title);
+        notify(r.title, "Chamada iniciada");
+      }
       lastIds.set(r.id, r.last_id);
     }
     listLoaded = true;
@@ -461,7 +687,14 @@ async function pollList() {
       closeRoom();
       toast("Você não está mais nessa conversa.");
     }
-  } catch (error) { console.warn(error); }
+  } catch (error) {
+    console.warn(error);
+    if (/banido do PAGER/.test(error.message)) {
+      leaveApp();
+      $("authStatus").textContent = error.message;
+      return;
+    }
+  }
   if (me?.id === mine) { clearTimeout(listTimer); listTimer = setTimeout(pollList, LIST_POLL_MS); }
 }
 
@@ -573,11 +806,11 @@ async function renderMessages(data, mine) {
   let previous = null;
   for (const message of data.messages) {
     const id = String(message.id);
-    const signature = JSON.stringify([message, data.owner, !!signedUrls.get(message.media_path)]);
+    const signature = JSON.stringify([message, !!signedUrls.get(message.media_path)]);
     let node = old.get(id);
     old.delete(id);
     if (!node || node.signature !== signature) {
-      const fresh = messageNode(message, data.owner);
+      const fresh = messageNode(message);
       fresh.signature = signature;
       if (node) node.replaceWith(fresh);
       node = fresh;
@@ -591,7 +824,7 @@ async function renderMessages(data, mine) {
   if (nearBottom) box.scrollTop = box.scrollHeight;
 }
 
-function messageNode(message, owner) {
+function messageNode(message) {
   const mine = message.sender_id === me.id;
   const row = el("div", "msg" + (mine ? " mine" : ""));
   row.dataset.id = message.id;
@@ -601,6 +834,7 @@ function messageNode(message, owner) {
     face.addEventListener("click", () => showProfile(message.sender_id));
     row.appendChild(face);
     const sender = el("div", "sender", message.name);
+    sender.appendChild(badge(message.badge) || document.createTextNode(""));
     sender.addEventListener("click", () => showProfile(message.sender_id));
     bubble.appendChild(sender);
   }
@@ -634,7 +868,7 @@ function messageNode(message, owner) {
   if (message.body) bubble.appendChild(el("div", "body", message.body));
   const meta = el("div", "meta");
   meta.appendChild(button("Responder", "", () => startReply(message)));
-  if (mine || owner) meta.appendChild(button("Excluir", "", () => deleteMessage(message.id)));
+  if (message.can_delete) meta.appendChild(button("Excluir", "", () => deleteMessage(message.id)));
   meta.appendChild(el("span", "", new Date(message.created_at)
     .toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })));
   bubble.appendChild(meta);
@@ -693,6 +927,7 @@ async function sendMessage() {
   try {
     await rpc("jp_send", { p_room: room.id, p_body: typed, p_reply: reply });
     if (mine !== session) return;
+    beep("sent");
     if (input.value === typed) input.value = "";
     if (replyTo === reply) cancelReply();
     await pollRoom(mine);
@@ -845,7 +1080,7 @@ async function showProfile(id, username) {
     const nodes = [avatar(p.name, p.avatar_path, false, "lg")];
     const info = el("div");
     info.style.textAlign = "center";
-    info.append(el("h3", "", p.name),
+    info.append(el("h3", "", p.name), badge(p.badge),
       el("div", "muted", (p.username ? "@" + p.username + " · " : "") +
         (p.guest ? "visitante · " : "") + (p.online ? "online" : "offline")));
     if (p.status) info.appendChild(el("p", "", p.status));
@@ -914,9 +1149,11 @@ function showInfo() {
     const line = el("div", "member");
     const face = avatar(member.name, member.avatar_path, member.online && !member.banned, "sm");
     face.addEventListener("click", () => showProfile(member.id));
-    line.append(face, el("span", "grow", (member.banned ? "⛔ " : "") + member.name +
-      (member.owner ? " 👑" : member.guest ? " (visitante)" : "")));
-    if (owner && !member.owner) {
+    const label = el("span", "grow", (member.banned ? "⛔ " : "") + member.name +
+      (member.owner ? " 🏠" : member.guest ? " (visitante)" : ""));
+    label.appendChild(badge(member.badge) || document.createTextNode(""));
+    line.append(face, label);
+    if (member.can_mod) {
       const act = (label, action) => button(label, "ghost", async () => {
         if (!confirm(label + " " + member.name + "?")) return;
         try {
@@ -939,7 +1176,8 @@ function showInfo() {
         showInfo();
       } catch (error) { fail(error); }
     }), button("🧹 Limpar todas as mensagens", "danger", clearRoom));
-  } else {
+  }
+  if (!roomData.members.some(m => m.id === me.id && m.owner)) {
     nodes.push(button("Sair da sala", "danger", async () => {
       if (!confirm("Sair desta sala?")) return;
       try {
@@ -984,6 +1222,7 @@ function updateCallButton(count) {
 
 async function startCall() {
   if (call || startingCall || !room || me.guest) return;
+  stopRing();
   if (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia) {
     return toast("Este navegador não suporta chamadas (precisa de HTTPS; Opera Mini não serve).");
   }
@@ -1008,6 +1247,7 @@ async function startCall() {
     (ice.length > 1 ? "" : "Sem servidor TURN: algumas redes, VPNs e o Opera podem não conectar.");
   addTile("me", me.name + " (você)", me.avatar_path, true);
   updateCallButtons();
+  beep("join");
   syncCall(call);
 }
 
@@ -1068,7 +1308,7 @@ async function syncCall(active) {
   } catch (error) {
     if (call !== active) return;
     console.error(error);
-    if (/não faz parte|Chamada cheia|só para quem/.test(error.message)) {
+    if (/não faz parte|banido|Chamada cheia|só para quem/.test(error.message)) {
       await endCall();
       toast(error.message);
       return;
@@ -1080,12 +1320,12 @@ async function syncCall(active) {
 
 function updatePeers(active, data) {
   const present = new Set(data.peers.map(p => p.id));
-  active.peers.forEach((peer, id) => { if (!present.has(id)) dropPeer(active, id); });
+  active.peers.forEach((peer, id) => { if (!present.has(id)) { dropPeer(active, id); beep("leave"); } });
   for (const info of data.peers) {
     let peer = active.peers.get(info.id);
     if (peer && peer.callId !== info.call_id) { dropPeer(active, info.id); peer = null; }
     // O menor id faz a oferta; assim os dois lados nunca ofertam juntos.
-    if (!peer) peer = createPeer(active, info, data.me < info.id);
+    if (!peer) { peer = createPeer(active, info, data.me < info.id); beep("join"); }
     const state = { connected: "", failed: " · falhou", disconnected: " · caiu" }
       [peer.pc.connectionState] ?? " · conectando...";
     peer.tile.label.textContent = info.name + (info.mic ? " 🎤" : " 🔇") + (info.hand ? " ✋" : "") + state;
@@ -1262,6 +1502,7 @@ async function endCall() {
   const active = call;
   if (!active) return;
   call = null;
+  beep("leave");
   clearTimeout(active.timer);
   Array.from(active.peers.keys()).forEach(id => dropPeer(active, id));
   active.mic?.stop();
@@ -1292,6 +1533,9 @@ on("changeEmailButton", () => {
 });
 on("guestButton", enterAsGuest);
 on("signOutButton", signOut);
+on("muteButton", toggleSound);
+on("adminButton", () => showAdmin());
+$("muteButton").textContent = soundOn ? "🔊" : "🔇";
 on("notifyButton", enableNotifications);
 on("joinButton", joinRoom);
 on("createButton", createRoom);
