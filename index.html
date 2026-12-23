@@ -2076,7 +2076,7 @@ function noScreen() {
   openModal("Tela neste aparelho",
     el("div", "muted", ios
       ? "No iPhone e no iPad a tela ao vivo precisa do iOS 27 ou mais novo, pelo Safari."
-      : "Este navegador não transmite a tela ao vivo. Você ainda pode:"),
+      : "Este navegador não transmite a tela. No Android, use o app do PAGER. Aqui você ainda pode:"),
     button("Mostrar pela câmera traseira", "", () => { closeModal(); useCamera("environment").catch(fail); }),
     button("Enviar uma gravação de tela", "ghost", () => { closeModal(); $("fileInput").click(); }));
 }
@@ -2156,6 +2156,47 @@ addEventListener("keydown", e => {
   if (!$("modal").hidden) closeModal();
   else $("callPanel").classList.remove("full");
 });
+</script>
+<script>
+// ---------------------------------------------------------------- tela nativa (só dentro do app Android)
+if (window.PagerAndroid) {
+  let loop = null, live = false;
+  const stopNative = () => { loop?.close(); loop = null; live = false; PagerAndroid.stop(); };
+  shareScreen = async () => {
+    if (!me?.full) return toast("Precisa de conta com e-mail ou do cargo Confiável.");
+    if (call?.mode === "screen") return setVideo(call, null, "");
+    if (!call && room) await startCall();
+    if (call) PagerAndroid.start();
+  };
+  window.pagerNative = {
+    async offer(sdp) {
+      try {
+        loop?.close();
+        const pc = loop = new RTCPeerConnection();
+        pc.ontrack = e => {
+          if (!call) return stopNative();
+          live = true;
+          setVideo(call, e.track, "screen").catch(fail);
+        };
+        await pc.setRemoteDescription({ type: "offer", sdp });
+        await pc.setLocalDescription(await pc.createAnswer());
+        await new Promise(done => {
+          if (pc.iceGatheringState === "complete") return done();
+          pc.addEventListener("icegatheringstatechange", () => pc.iceGatheringState === "complete" && done());
+          setTimeout(done, 2000);
+        });
+        PagerAndroid.answer(pc.localDescription.sdp);
+      } catch (error) { stopNative(); fail(error); }
+    },
+    stopped() {
+      loop?.close(); loop = null; live = false;
+      if (call?.mode === "screen") setVideo(call, null, "").catch(fail);
+    },
+    failed(message) { toast(message); }
+  };
+  // Desligar, trocar para a câmera ou "Parar tela" também encerra a captura do aparelho.
+  setInterval(() => { if (live && call?.mode !== "screen") stopNative(); }, 1000);
+}
 </script>
 </body>
 </html>
