@@ -2247,28 +2247,44 @@ async function latestRelease() {
   return Number(/^exe-(\d+)$/.exec((await response.json()).tag_name)?.[1] || 0);
 }
 
-function requireUpdate() {
+function requireUpdate(latest) {
   if ($("update")) return;
   const cover = el("div"); cover.id = "update";
   const link = el("a", "", "⬇️ Baixar atualização");
   link.href = DOWNLOADS + (APP_KIND === "apk" ? "PAGER.apk" : "PAGER.exe"); link.target = "_blank"; link.rel = "noopener";
-  cover.append(el("h2", "", "Atualize o PAGER"), el("p", "", "Esta versão do app está desatualizada."), link,
+  cover.append(el("h2", "", "Atualize o PAGER"), el("p", "", "Saiu a versão " + latest + ". Baixe para continuar usando."), link,
+    el("p", "muted", link.href),
     el("p", "", APP_KIND === "apk"
       ? "Depois de baixar, desinstale o PAGER atual e instale o novo."
       : "Depois de baixar, feche o PAGER pelo ícone perto do relógio (Sair) e abra o arquivo novo."));
   if (call) endCall();
+  closeRoom(); closeModal(); clearTimeout(listTimer);
   document.body.append(cover);
 }
 
+// Lembra a última versão vista: sem internet ou com o GitHub fora, o app antigo continua bloqueado.
+const LATEST_KEY = "pager_latest";
+const isOutdated = latest => latest >= FIRST_VERSIONED && APP_VERSION < latest;
+let lastCheck = 0;
+
 async function checkUpdate(manual) {
   if (!APP_KIND) return;
+  lastCheck = Date.now();
   try {
     const latest = await latestRelease();
-    if (latest >= FIRST_VERSIONED && APP_VERSION < latest) requireUpdate();
+    try { localStorage.setItem(LATEST_KEY, latest); } catch (error) { console.warn(error); }
+    if (isOutdated(latest)) requireUpdate(latest);
     else if (manual) toast("Você está na versão mais recente.");
   } catch (error) { console.warn(error); if (manual) toast("Não deu para verificar agora."); }
 }
-checkUpdate(); setInterval(checkUpdate, 30 * 60000);
+try {
+  const seen = Number(localStorage.getItem(LATEST_KEY));
+  if (APP_KIND && isOutdated(seen)) requireUpdate(seen);
+} catch (error) { console.warn(error); }
+checkUpdate(); setInterval(checkUpdate, 5 * 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - lastCheck > 2 * 60000) checkUpdate(); });
+const listWhileCurrent = pollList;
+pollList = async () => { if (!$("update")) await listWhileCurrent(); };
 
 // ---------------------------------------------------------------- configurações
 const baseNotify = notify;
@@ -2626,6 +2642,67 @@ const endSwipe = cancelled => {
 $("messages").addEventListener("touchend", () => endSwipe(false));
 $("messages").addEventListener("touchcancel", () => endSwipe(true));
 if (me) renderMe();
+</script>
+<style>
+#newPage{position:fixed;left:50%;top:max(10px,env(safe-area-inset-top));transform:translateX(-50%);z-index:30;width:max-content;max-width:92vw}
+</style>
+<script>
+// ---------------------------------------------------------------- site atualizado enquanto o app está aberto
+let pageTag = null;
+async function checkPage() {
+  try {
+    const response = await fetch(location.pathname, { method: "HEAD", cache: "no-store" });
+    const tag = response.ok && response.headers.get("etag");
+    if (!tag) return;
+    if (pageTag && tag !== pageTag && !$("newPage")) {
+      const reload = button("✨ Tem novidade! Toque para atualizar", "", () => {
+        if (!call || confirm("Atualizar vai desligar a chamada. Continuar?")) location.reload();
+      });
+      reload.id = "newPage";
+      document.body.append(reload);
+    }
+    pageTag ||= tag;
+  } catch (error) { console.warn(error); }
+}
+checkPage(); setInterval(checkPage, 5 * 60000);
+
+// ---------------------------------------------------------------- conferir foto e vídeo antes de enviar
+const sendNow = sendFile;
+sendFile = async file => {
+  if (!file || !room || !me.full || !/^(image|video)\//.test(file.type) || /^(audio\.|d\.png$)/.test(file.name)) return sendNow(file);
+  const target = room.id, url = URL.createObjectURL(file);
+  const preview = el(file.type.startsWith("video/") ? "video" : "img", "media");
+  preview.src = url; preview.controls = true;
+  openModal("Enviar arquivo?", preview, button("Enviar", "", () => {
+    closeModal();
+    if (room?.id === target) sendNow(file);
+  }), button("Cancelar", "ghost", closeModal));
+};
+
+// ---------------------------------------------------------------- novidades (uma vez por versão)
+const NEWS = "8", NEWS_KEY = "pager_news";
+function showNews() {
+  openModal("Novidades", ...[
+    "🎤 Mensagem de voz no botão ao lado de enviar",
+    "👉 Deslize uma mensagem para responder",
+    "🌙 Horário silencioso nas Configurações",
+    "🎞 Foto e capa animadas de até 20 segundos",
+    "👀 Confira a foto ou o vídeo antes de enviar"
+  ].map(text => el("div", "card", text)), button("Entendi", "", closeModal));
+}
+const enterBeforeNews = enter;
+enter = async session => {
+  await enterBeforeNews(session);
+  try {
+    if (me && !$("update") && $("modal").hidden && localStorage.getItem(NEWS_KEY) !== NEWS) {
+      localStorage.setItem(NEWS_KEY, NEWS);
+      showNews();
+    }
+  } catch (error) { console.warn(error); }
+};
+const settingsBeforeNews = settings;
+settings = () => { settingsBeforeNews(); $("sheet").append(button("✨ Ver novidades", "ghost", showNews)); };
+document.querySelectorAll(".actions button").forEach(b => { if (b.textContent.includes("Configurações")) b.replaceWith(button("⚙️ Configurações", "ghost", settings)); });
 </script>
 </body>
 </html>
