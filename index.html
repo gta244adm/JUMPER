@@ -2511,7 +2511,7 @@ editProfile = () => {
   const banner = $("sheet").querySelector(".banner");
   if (!me?.full || !banner) return;
   fillBanner(banner, me.id);
-  const accept = Object.keys(MEDIA_TYPES).join(",");
+  const accept = "image/*,video/*,.mkv,.avi,.mov,.3gp,.m4v";
   const row = el("div", "stack");
   row.append(
     button("🎞 Foto animada (GIF ou vídeo até 20 s)", "ghost", () => chooseFile(accept, setAnimatedPhoto)),
@@ -2680,9 +2680,11 @@ sendFile = async file => {
 };
 
 // ---------------------------------------------------------------- novidades (uma vez por versão)
-const NEWS = "9", NEWS_KEY = "pager_news";
+const NEWS = "10", NEWS_KEY = "pager_news";
 function showNews() {
   openModal("Novidades", ...[
+    "🎬 O perfil converte seus vídeos e corta em 20 segundos",
+    "🔎 Toque na foto ou na capa de um perfil para ver grande",
     "🎭 Modificador de voz nas chamadas e nas mensagens de voz",
     "🎤 Mensagem de voz no botão ao lado de enviar",
     "👉 Deslize uma mensagem para responder",
@@ -2870,5 +2872,120 @@ settings = () => {
 };
 document.querySelectorAll(".actions button").forEach(b => { if (b.textContent.includes("Configurações")) b.replaceWith(button("⚙️ Configurações", "ghost", settings)); });
 </script>
+<script>
+// ---------------------------------------------------------------- foto e capa: aceita o que o aparelho conseguir abrir
+const isVideoFile = file => file.type.startsWith("video/") || /\.(mp4|m4v|mov|mkv|webm|avi|3gp|ogv|ts)$/i.test(file.name);
+const recorderType = () => ["video/mp4;codecs=avc1", "video/webm;codecs=vp8", "video/webm"].find(type => window.MediaRecorder?.isTypeSupported(type));
+
+function openVideo(url) {
+  return new Promise((done, reject) => {
+    const video = el("video"), refuse = () => { clearTimeout(timer); reject(new Error("Este aparelho não consegue abrir esse formato de vídeo. Grave ou salve como MP4 e tente de novo.")); };
+    const timer = setTimeout(refuse, 15000);
+    video.muted = video.playsInline = true;
+    video.preload = "auto";
+    video.onerror = refuse;
+    video.onloadeddata = () => { if (!video.videoWidth) return refuse(); clearTimeout(timer); done(video); };
+    video.src = url;
+  });
+}
+
+// Regrava os primeiros segundos, sem som, num formato que os outros aparelhos abrem.
+async function convertVideo(file) {
+  const type = recorderType(), url = URL.createObjectURL(file);
+  try {
+    if (!type) throw new Error("Este aparelho não consegue converter vídeos.");
+    const video = await openVideo(url);
+    const scale = Math.min(1, 720 / Math.max(video.videoWidth, video.videoHeight));
+    const canvas = el("canvas"), context = canvas.getContext("2d");
+    canvas.width = Math.max(2, Math.round(video.videoWidth * scale / 2) * 2);
+    canvas.height = Math.max(2, Math.round(video.videoHeight * scale / 2) * 2);
+    const paint = () => context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    await video.play();
+    paint();
+    const stream = canvas.captureStream(30), parts = [];
+    const take = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 2500000 });
+    take.ondataavailable = e => parts.push(e.data);
+    const finished = new Promise((done, reject) => { take.onstop = done; take.onerror = () => reject(new Error("A conversão do vídeo falhou.")); });
+    take.start();
+    const started = Date.now();
+    let shown = 0;
+    const timer = setInterval(() => {
+      paint();
+      const seconds = video.currentTime;
+      if (Date.now() - shown > 1000) { shown = Date.now(); toast("Convertendo vídeo… " + Math.floor(seconds) + "s. Deixe o app aberto."); }
+      if (take.state === "recording" && (video.ended || seconds >= VIDEO_SECONDS || Date.now() - started > VIDEO_SECONDS * 2000)) take.stop();
+    }, 33);
+    try { await finished; }
+    finally { clearInterval(timer); video.pause(); stream.getTracks().forEach(track => track.stop()); }
+    const plain = type.split(";")[0];
+    const result = new File(parts, "video." + MEDIA_TYPES[plain], { type: plain });
+    if (!result.size) throw new Error("A conversão do vídeo saiu vazia.");
+    result.converted = true;
+    return result;
+  } finally { URL.revokeObjectURL(url); }
+}
+
+async function prepareMedia(file) {
+  if (isVideoFile(file)) return convertVideo(file);
+  if (MEDIA_TYPES[file.type]) return file;
+  try {
+    return new File([await toJpeg(file, 1600, false)], "foto.jpg", { type: "image/jpeg" });
+  } catch (error) {
+    console.warn(error);
+    throw new Error("Este aparelho não consegue abrir esse arquivo como foto ou vídeo.");
+  }
+}
+
+const checkOriginal = checkMedia;
+checkMedia = async file => {
+  // A conversão já limitou a duração, e o arquivo gravado nem sempre informa quanto dura.
+  if (!file.converted) return checkOriginal(file);
+  if (file.size > MEDIA_LIMIT) throw new Error("O arquivo passa de 20 MB.");
+};
+
+let preparing = false;
+const prepared = action => async file => {
+  if (preparing) return toast("Aguarde o envio anterior terminar.");
+  preparing = true;
+  try { await action(await prepareMedia(file)); }
+  finally { preparing = false; }
+};
+setAnimatedPhoto = prepared(setAnimatedPhoto);
+setBanner = prepared(setBanner);
+
+// ---------------------------------------------------------------- ver foto e capa em tamanho grande
+function enlarge(source) {
+  const cover = el("div"), copyNode = el(source.tagName.toLowerCase());
+  cover.id = "viewer";
+  copyNode.src = source.src;
+  if (source.tagName === "VIDEO") copyNode.muted = copyNode.loop = copyNode.autoplay = copyNode.playsInline = true;
+  cover.append(copyNode);
+  cover.onclick = () => cover.remove();
+  document.body.append(cover);
+}
+$("sheet").addEventListener("click", e => {
+  const holder = e.target.closest(".avatar.lg, .banner"), media = holder?.querySelector("img, video");
+  if (media) enlarge(media);
+});
+
+// ---------------------------------------------------------------- fotos animadas sem gastar bateria à toa
+const animated = () => document.querySelectorAll(".avatar video, .banner video, #viewer video");
+function syncAnimations() {
+  const stop = document.hidden || prefs.frozen;
+  animated().forEach(video => { if (stop) video.pause(); else if (video.paused) video.play().catch(() => {}); });
+}
+document.addEventListener("visibilitychange", syncAnimations);
+document.addEventListener("play", e => { if (prefs.frozen && e.target.closest?.(".avatar, .banner")) e.target.pause(); }, true);
+const settingsBeforeMedia = settings;
+settings = () => {
+  settingsBeforeMedia();
+  $("sheet").append(heading("Bateria"), check("Parar fotos animadas", prefs.frozen, on => { prefs.frozen = on; save(); syncAnimations(); }));
+};
+document.querySelectorAll(".actions button").forEach(b => { if (b.textContent.includes("Configurações")) b.replaceWith(button("⚙️ Configurações", "ghost", settings)); });
+</script>
+<style>
+#viewer{position:fixed;inset:0;z-index:40;background:#000e;display:grid;place-items:center;padding:14px;cursor:zoom-out}
+#viewer img,#viewer video{max-width:100%;max-height:92dvh;border-radius:18px}
+</style>
 </body>
 </html>
