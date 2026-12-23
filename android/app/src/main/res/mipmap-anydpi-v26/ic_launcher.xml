@@ -1,0 +1,19 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+  <background>
+    <aapt:attr name="android:drawable">
+      <shape><solid android:color="#7C5CFF"/></shape>
+    </aapt:attr>
+  </background>
+  <foreground>
+    <aapt:attr name="android:drawable">
+      <vector android:width="108dp" android:height="108dp"
+          android:viewportWidth="108" android:viewportHeight="108">
+        <path android:fillColor="#12131C" android:pathData="M32,35h44a8,8 0,0 1,8 8v22a12,12 0,0 1,-12 12h-36a12,12 0,0 1,-12 -12v-22a8,8 0,0 1,8 -8z"/>
+        <path android:fillColor="#B9D9A0" android:pathData="M33,43h42v18h-42z"/>
+        <path android:fillColor="#17260F" android:pathData="M38,49h22v3h-22zM38,55h13v3h-13zM63,49h6v9h-6z"/>
+        <path android:fillColor="#FF6AC1" android:pathData="M59,67h10v4h-10z"/>
+      </vector>
+    </aapt:attr>
+  </foreground>
+</adaptive-icon>
