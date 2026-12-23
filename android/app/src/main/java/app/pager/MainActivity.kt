@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.provider.Settings
 import android.webkit.*
 import org.json.JSONObject
 import org.webrtc.*
@@ -66,6 +67,26 @@ class MainActivity : Activity() {
     private var files: ValueCallback<Array<Uri>>? = null
 
     inner class Bridge {
+        @JavascriptInterface fun canNotify(): Boolean =
+            getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+        @JavascriptInterface fun openNotificationSettings() = runOnUiThread {
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        }
+        @JavascriptInterface fun showNotification(title: String?, body: String?) {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(
+                NotificationChannel("messages", "Mensagens", NotificationManager.IMPORTANCE_HIGH))
+            val open = PendingIntent.getActivity(this@MainActivity, 0,
+                Intent(this@MainActivity, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            manager.notify(2, Notification.Builder(this@MainActivity, "messages")
+                .setSmallIcon(android.R.drawable.ic_dialog_email)
+                .setContentTitle(title ?: "PAGER")
+                .setContentText(body ?: "Nova notificação")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build())
+        }
         @JavascriptInterface fun start() = runOnUiThread {
             if (peer == null) startActivityForResult(
                 getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), SCREEN)

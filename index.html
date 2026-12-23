@@ -1266,6 +1266,12 @@ function showInfo() {
 // ---------------------------------------------------------------- notificações (página aberta)
 
 async function enableNotifications() {
+  const app = window.PagerAndroid;
+  if (app?.showNotification) {
+    if (app.canNotify()) toast("Notificações ativadas.");
+    else app.openNotificationSettings();
+    return;
+  }
   if (!("Notification" in window)) return toast("Este navegador não suporta notificações.");
   try {
     if ("serviceWorker" in navigator) await navigator.serviceWorker.register("sw.js");
@@ -1275,6 +1281,10 @@ async function enableNotifications() {
 }
 
 async function notify(title, body) {
+  if (window.PagerAndroid?.showNotification) {
+    if (document.hidden) window.PagerAndroid.showNotification(title, body);
+    return;
+  }
   if (!document.hidden || !("Notification" in window) || Notification.permission !== "granted") return;
   const options = { body, tag: "jumper" };
   try {
