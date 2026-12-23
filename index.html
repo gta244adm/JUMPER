@@ -2680,9 +2680,19 @@ sendFile = async file => {
 };
 
 // ---------------------------------------------------------------- novidades (uma vez por versão)
-const NEWS = "10", NEWS_KEY = "pager_news";
+const NEWS = "11", NEWS_KEY = "pager_news";
 function showNews() {
   openModal("Novidades", ...[
+    "🗂 Filtros Todas, Não lidas, DMs e Salas",
+    "📝 Rascunho aparece na lista de conversas",
+    "🔻 Marcador de mensagens novas",
+    "📊 Enquetes com botão de voto",
+    "⏩ Áudio em 1x, 1,5x ou 2x",
+    "🌟 Suas figurinhas (no botão de emoji)",
+    "🎉 Confete quando alguém comemora",
+    "⏰ Lembrete direto de uma mensagem",
+    "🎨 Temas prontos nas Configurações",
+    "🔉 Volume separado por pessoa na chamada",
     "🎬 O perfil converte seus vídeos e corta em 20 segundos",
     "🔎 Toque na foto ou na capa de um perfil para ver grande",
     "🎭 Modificador de voz nas chamadas e nas mensagens de voz",
@@ -2987,5 +2997,201 @@ document.querySelectorAll(".actions button").forEach(b => { if (b.textContent.in
 #viewer{position:fixed;inset:0;z-index:40;background:#000e;display:grid;place-items:center;padding:14px;cursor:zoom-out}
 #viewer img,#viewer video{max-width:100%;max-height:92dvh;border-radius:18px}
 </style>
+<style>
+#filters{display:flex;gap:6px;padding:10px 14px 0;overflow-x:auto;flex:none}
+#filters button{padding:6px 12px;font-size:12px;border-radius:999px;flex:none}
+.draft{color:var(--danger);font-weight:700}
+.day.newmark{color:var(--hot);align-items:center;gap:10px}.day.newmark::before,.day.newmark::after{content:"";flex:1;height:1px;background:var(--hot)}
+.poll{display:flex;flex-direction:column;gap:6px;margin-top:8px;min-width:200px}
+.poll button{justify-content:space-between;padding:8px 12px;font-size:13px;background:#8883;color:inherit;border-radius:12px}.poll button.on{outline:2px solid currentColor}
+.speed{padding:3px 10px;font-size:11px;background:#8883;color:inherit}
+.stickers{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.stickers button{padding:0;background:none;aspect-ratio:1;overflow:hidden}.stickers img{width:100%;height:100%;object-fit:cover}
+.confetti{position:fixed;top:-20px;z-index:50;pointer-events:none;font-size:20px;animation:fall 2.4s linear forwards}
+@keyframes fall{to{transform:translateY(105vh) rotate(540deg)}}
+.tile input[type=range]{min-height:24px;width:85%;margin:0 auto 8px;padding:0;background:none;border:0;box-shadow:none}
+:root.skin-amoled:not(.light){--bg:#000;--panel:#000;--side:#050505;--card:#111}
+:root.skin-ocean:not(.light){--bg:#04131f;--panel:#082235e6;--side:#0a2438;--card:#10324b}
+:root.skin-neon:not(.light){--bg:#12001f;--panel:#1e0533e6;--side:#1c0430;--card:#2b0b47;--line:#ff6ac140}
+:root.skin-forest:not(.light){--bg:#06140d;--panel:#0d2318e6;--side:#0e261a;--card:#153625}
+</style>
+<script>
+// ---------------------------------------------------------------- 1. temas prontos
+const SKINS = { "": "Padrão", amoled: "Preto total", ocean: "Oceano", neon: "Neon", forest: "Floresta" };
+const skinApply = apply;
+apply = () => { skinApply(); if (SKINS[prefs.skin]) document.documentElement.classList.add("skin-" + prefs.skin); };
+const settingsBeforeSkins = settings;
+settings = () => {
+  settingsBeforeSkins();
+  const list = el("select");
+  for (const [value, name] of Object.entries(SKINS)) { const item = el("option", "", name); item.value = value; list.append(item); }
+  list.value = prefs.skin || "";
+  list.onchange = () => { prefs.skin = list.value; if (list.value) prefs.theme = 0; apply(); settings(); };
+  $("sheet").append(heading("Temas prontos"), option("Tema", list));
+};
+document.querySelectorAll(".actions button").forEach(b => { if (b.textContent.includes("Configurações")) b.replaceWith(button("⚙️ Configurações", "ghost", settings)); });
+apply();
+
+// ---------------------------------------------------------------- 2 e 3. filtros e rascunho na lista
+let listFilter = "all";
+const FILTERS = { all: ["Todas", () => true], unread: ["Não lidas", r => r.unread > 0], dm: ["DMs", r => r.kind === "dm"], rooms: ["Salas", r => r.kind !== "dm"] };
+const filterBar = el("div"); filterBar.id = "filters";
+for (const [key, [name]] of Object.entries(FILTERS)) {
+  const chip = button(name, key === "all" ? "" : "ghost", () => {
+    listFilter = key;
+    [...filterBar.children].forEach(c => c.className = c === chip ? "" : "ghost");
+    renderList();
+  });
+  filterBar.append(chip);
+}
+$("roomList").before(filterBar);
+const listBeforeFilters = renderList;
+renderList = () => {
+  listBeforeFilters();
+  const query = $("search").value.trim().toLowerCase(), pin = r => +prefs.pins.includes(r.id);
+  const shown = rooms.filter(r => r.title.toLowerCase().includes(query) && (!prefs.unread || r.unread)).sort((a, b) => pin(b) - pin(a));
+  $("roomList").querySelectorAll(".item").forEach((item, i) => {
+    const data = shown[i], line = item.querySelector(".muted.clip");
+    if (!data || !line) return;
+    item.hidden = !FILTERS[listFilter][1](data);
+    line.dataset.last ??= line.textContent;
+    const draft = room?.id === data.id ? "" : prefs.drafts[data.id];
+    if (draft) line.replaceChildren(el("span", "draft", "Rascunho: "), draft);
+    else line.textContent = line.dataset.last;
+  });
+};
+
+// ---------------------------------------------------------------- 4, 5 e 6. novas mensagens, enquetes e confete
+let unreadCount = 0, firstNewId = null, newestSeen = null;
+const openBeforeMarks = openRoom;
+openRoom = async id => {
+  unreadCount = rooms.find(r => r.id === id)?.unread || 0;
+  firstNewId = newestSeen = null;
+  await openBeforeMarks(id);
+};
+
+function pollOptions(message) {
+  if (!message.body?.startsWith("📊 ")) return [];
+  return message.body.split("\n").map(line => /^(\d+)\) (.+)$/.exec(line)).filter(Boolean).map(m => ({ number: m[1], label: m[2] }));
+}
+function paintPoll(node, message, all) {
+  const options = pollOptions(message);
+  if (options.length < 2) return;
+  const votes = new Map();
+  for (const reply of all) if (reply.reply_to_id === message.id && /^\d+$/.test(reply.body)) votes.set(reply.sender_id, reply.body);
+  let box = node.querySelector(".poll");
+  if (!box) { box = el("div", "poll"); node.querySelector(".body").after(box); }
+  box.replaceChildren(...options.map(({ number, label }) => {
+    const total = [...votes.values()].filter(v => v === number).length;
+    const vote = button("", votes.get(me.id) === number ? "on" : "", async () => {
+      if (votes.get(me.id) === number) return;
+      vote.disabled = true;
+      try { await rpc("jp_send", { p_room: room.id, p_body: number, p_reply: message.id }); await pollRoom(session); }
+      catch (error) { vote.disabled = false; fail(error); }
+    });
+    vote.append(el("span", "", label), el("b", "", total));
+    return vote;
+  }));
+}
+
+function confetti() {
+  if (prefs.still || document.hidden) return;
+  for (let i = 0; i < 40; i++) {
+    const piece = el("span", "confetti", pick(["🎉", "🎊", "✨", "💜"]));
+    piece.style.left = Math.random() * 100 + "vw";
+    piece.style.animationDelay = Math.random() * .8 + "s";
+    document.body.append(piece);
+    setTimeout(() => piece.remove(), 3500);
+  }
+}
+
+const renderBeforeMarks = renderMessages;
+renderMessages = async (data, mine) => {
+  await renderBeforeMarks(data, mine);
+  if (mine !== session) return;
+  if (unreadCount) {
+    const others = data.messages.filter(m => m.sender_id !== me.id);
+    firstNewId = others[Math.max(0, others.length - unreadCount)]?.id ?? null;
+    unreadCount = 0;
+  }
+  const nodes = new Map([...$("messages").querySelectorAll(".msg")].map(n => [n.dataset.id, n]));
+  for (const message of data.messages) {
+    const node = nodes.get(String(message.id));
+    if (node) paintPoll(node, message, data.messages);
+  }
+  const first = nodes.get(String(firstNewId));
+  if (first) first.before(el("div", "day newmark", "Novas mensagens"));
+  const ids = data.messages.map(m => m.id), newest = ids.length ? Math.max(...ids) : 0;
+  if (newestSeen !== null && data.messages.some(m => m.id > newestSeen && /🎉|parab[eé]ns/i.test(m.body))) confetti();
+  newestSeen = newest;
+};
+
+// ---------------------------------------------------------------- 7 e 8. velocidade do áudio, lembrete e figurinhas
+const STICKER_LIMIT = 24;
+async function saveSticker(url) {
+  try {
+    const blob = await (await fetch(url)).blob();
+    const small = await toJpeg(blob, 256, true);
+    const data = await new Promise((done, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => done(reader.result); reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(small);
+    });
+    prefs.stickers = [data, ...(prefs.stickers || []).filter(s => s !== data)].slice(0, STICKER_LIMIT);
+    save();
+    toast("🌟 Figurinha salva.");
+  } catch (error) { fail(error); }
+}
+function showStickers() {
+  const grid = el("div", "stickers");
+  for (const data of prefs.stickers || []) {
+    const item = button("", "", async () => {
+      closeModal();
+      try { await sendFile(new File([await (await fetch(data)).blob()], "d.png", { type: "image/jpeg" })); }
+      catch (error) { fail(error); }
+    });
+    const image = el("img"); image.src = data; image.alt = "Figurinha"; item.append(image); grid.append(item);
+  }
+  openModal("Figurinhas", grid.childElementCount ? grid : el("div", "muted", "Toque numa imagem recebida e escolha “Figurinha” para guardar."),
+    button("Apagar todas", "ghost", () => { prefs.stickers = []; save(); showStickers(); }));
+}
+const modalBeforeStickers = openModal;
+openModal = (title, ...nodes) => {
+  if (title === "Emojis" && me?.full) nodes.push(button("🌟 Minhas figurinhas", "ghost", showStickers));
+  modalBeforeStickers(title, ...nodes);
+};
+
+const nodeBeforeExtras = messageNode;
+messageNode = message => {
+  const row = nodeBeforeExtras(message), acts = row.querySelector(".acts");
+  const image = row.querySelector("img.media"), video = row.querySelector("video.media");
+  if (acts && message.body) acts.append(button("⏰ Lembrar", "", () => later("Lembrar em quantos minutos?", () => {
+    beep("ring"); toast("⏰ " + message.name + ": " + message.body); notify("Lembrete", message.name + ": " + message.body);
+  })));
+  if (acts && image) acts.append(button("🌟 Figurinha", "", () => saveSticker(image.src)));
+  if (video) video.addEventListener("loadedmetadata", () => {
+    if (video.videoWidth || row.querySelector(".speed")) return;
+    const speed = button("1x", "speed", () => {
+      video.playbackRate = video.playbackRate === 1 ? 1.5 : video.playbackRate === 1.5 ? 2 : 1;
+      speed.textContent = video.playbackRate + "x";
+    });
+    video.after(speed);
+  });
+  return row;
+};
+
+// ---------------------------------------------------------------- 9 e 10. volume por pessoa na chamada
+const peersBeforeVolume = updatePeers;
+updatePeers = (active, data) => {
+  peersBeforeVolume(active, data);
+  for (const peer of active.peers.values()) {
+    if (peer.tile.box.querySelector("input[type=range]")) continue;
+    const slider = el("input");
+    slider.type = "range"; slider.min = 0; slider.max = 100; slider.value = 100;
+    slider.setAttribute("aria-label", "Volume desta pessoa");
+    slider.oninput = () => { peer.audio.volume = slider.value / 100; };
+    peer.tile.box.append(slider);
+  }
+};
+</script>
 </body>
 </html>
