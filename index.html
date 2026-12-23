@@ -2680,9 +2680,13 @@ sendFile = async file => {
 };
 
 // ---------------------------------------------------------------- novidades (uma vez por versão)
-const NEWS = "11", NEWS_KEY = "pager_news";
+const NEWS = "12", NEWS_KEY = "pager_news";
 function showNews() {
   openModal("Novidades", ...[
+    "❤️ Reações rápidas nas mensagens",
+    "📊 Criar enquete ficou mais fácil (botão de emoji)",
+    "👆 Segure uma conversa para fixar, silenciar ou marcar como lida",
+    "🛠 Se a foto ou a capa falhar, o motivo aparece na tela",
     "🗂 Filtros Todas, Não lidas, DMs e Salas",
     "📝 Rascunho aparece na lista de conversas",
     "🔻 Marcador de mensagens novas",
@@ -2954,10 +2958,35 @@ checkMedia = async file => {
 };
 
 let preparing = false;
+let mediaStep = "";
+const uploadOriginal = upload;
+upload = async (path, file) => {
+  mediaStep = "enviar o arquivo";
+  await uploadOriginal(path, file);
+  mediaStep = "salvar no perfil";
+};
+function mediaHelp(message) {
+  if (/mime|content.?type|not supported/i.test(message)) return "O Supabase não está aceitando esse tipo de arquivo no bucket jp-avatars.";
+  if (/exceeded|too large|maximum|size/i.test(message)) return "O arquivo é maior que o limite do bucket jp-avatars no Supabase.";
+  if (/row.level|policy|unauthorized|denied|403/i.test(message)) return "O Supabase não deu permissão para gravar esse arquivo.";
+  if (mediaStep === "salvar no perfil") return "O arquivo subiu, mas o banco recusou salvar no perfil (função jp_save_profile).";
+  return "";
+}
+function mediaError(file, error) {
+  console.error(error);
+  const report = "Etapa: " + mediaStep + "\nArquivo: " + (file.type || "tipo desconhecido") + ", " + Math.round(file.size / 1024) + " KB\nErro: " + (error.message || error);
+  openModal("Não foi possível salvar", el("div", "muted", mediaHelp(String(error.message || error))),
+    el("div", "card body", report), button("📋 Copiar erro", "", () => copy(report)));
+}
 const prepared = action => async file => {
   if (preparing) return toast("Aguarde o envio anterior terminar.");
   preparing = true;
-  try { await action(await prepareMedia(file)); }
+  let current = file;
+  mediaStep = "preparar o arquivo";
+  try {
+    current = await prepareMedia(file);
+    await action(current);
+  } catch (error) { mediaError(current, error); }
   finally { preparing = false; }
 };
 setAnimatedPhoto = prepared(setAnimatedPhoto);
@@ -3192,6 +3221,77 @@ updatePeers = (active, data) => {
     peer.tile.box.append(slider);
   }
 };
+</script>
+<style>
+.react{font-size:16px!important}
+</style>
+<script>
+// ---------------------------------------------------------------- reações rápidas
+const nodeBeforeReactions = messageNode;
+messageNode = message => {
+  const row = nodeBeforeReactions(message), acts = row.querySelector(".acts");
+  if (acts) acts.prepend(...["👍", "❤️", "😂"].map(emoji => button(emoji, "react", async () => {
+    try { await rpc("jp_send", { p_room: room.id, p_body: emoji, p_reply: message.id }); await pollRoom(session); }
+    catch (error) { fail(error); }
+  })));
+  return row;
+};
+
+// ---------------------------------------------------------------- criar enquete
+function newPoll() {
+  if (!room) return toast("Abra uma conversa primeiro.");
+  const target = room.id, question = field("Pergunta", "", 100);
+  const answers = [1, 2, 3, 4].map(i => field("Opção " + i + (i > 2 ? " (se quiser)" : ""), "", 60));
+  const create = button("Enviar enquete", "", async () => {
+    const title = question.input.value.trim(), list = answers.map(a => a.input.value.trim()).filter(Boolean);
+    if (!title || list.length < 2) return toast("Escreva a pergunta e pelo menos 2 opções.");
+    create.disabled = true;
+    closeModal();
+    await send("📊 " + title + "\n" + list.map((text, i) => i + 1 + ") " + text).join("\n") + "\nResponda com o número.", target);
+  });
+  openModal("Nova enquete", question.wrap, ...answers.map(a => a.wrap), create);
+}
+const modalBeforePoll = openModal;
+openModal = (title, ...nodes) => {
+  if (title === "Emojis") nodes.push(button("📊 Criar enquete", "ghost", newPoll));
+  modalBeforePoll(title, ...nodes);
+};
+
+// ---------------------------------------------------------------- segurar (ou botão direito) numa conversa
+function roomMenu(data) {
+  const action = (text, run) => button(text, "ghost", () => { closeModal(); run(); });
+  openModal(data.title,
+    action(prefs.pins.includes(data.id) ? "📌 Desafixar" : "📌 Fixar", () => flip(prefs.pins, data.id)),
+    action(prefs.muted.includes(data.id) ? "🔔 Reativar avisos" : "🔕 Silenciar", () => flip(prefs.muted, data.id)),
+    action("✔️ Marcar como lida", async () => {
+      try { await rpc("jp_poll", { p_room: data.id, p_read: true }); await pollList(); } catch (error) { fail(error); }
+    }));
+}
+function roomOf(item) {
+  const query = $("search").value.trim().toLowerCase(), pin = r => +prefs.pins.includes(r.id);
+  const shown = rooms.filter(r => r.title.toLowerCase().includes(query) && (!prefs.unread || r.unread)).sort((a, b) => pin(b) - pin(a));
+  return shown[[...$("roomList").querySelectorAll(".item")].indexOf(item)];
+}
+let holdTimer = null, held2 = false, holdAt = null;
+$("roomList").addEventListener("pointerdown", e => {
+  held2 = false;
+  const data = roomOf(e.target.closest(".item"));
+  if (!data || e.button) return;
+  holdAt = [e.clientX, e.clientY];
+  holdTimer = setTimeout(() => { held2 = true; roomMenu(data); }, 550);
+});
+const cancelHold = () => clearTimeout(holdTimer);
+$("roomList").addEventListener("pointermove", e => { if (holdAt && Math.hypot(e.clientX - holdAt[0], e.clientY - holdAt[1]) > 10) cancelHold(); });
+for (const name of ["pointerup", "pointercancel", "scroll"]) $("roomList").addEventListener(name, cancelHold);
+// Depois de segurar, o toque que sobra não abre a conversa nem fecha o menu.
+document.addEventListener("click", e => { if (held2) { held2 = false; e.stopPropagation(); e.preventDefault(); } }, true);
+$("roomList").addEventListener("contextmenu", e => {
+  const data = roomOf(e.target.closest(".item"));
+  if (!data) return;
+  e.preventDefault();
+  cancelHold();
+  if ($("modal").hidden) roomMenu(data);
+});
 </script>
 </body>
 </html>
