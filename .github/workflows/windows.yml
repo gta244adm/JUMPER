@@ -15,8 +15,19 @@ jobs:
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
+      - name: Chave do APK
+        env:
+          APK_KEY: ${{ secrets.APK_KEY }}
+        run: |
+          if [ -n "$APK_KEY" ]; then
+            printf '%s' "$APK_KEY" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/pager.p12"
+            echo "APK_KEY_FILE=$RUNNER_TEMP/pager.p12" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Sem o segredo APK_KEY: o APK sai com uma chave temporaria."
+          fi
       - run: gradle -p android assembleDebug
         env:
+          APK_KEY_PASSWORD: ${{ secrets.APK_KEY_PASSWORD }}
           PAGER_URL: ${{ vars.PAGER_URL || 'https://gta244adm.github.io/PAGER/' }}
           BUILD_NUMBER: ${{ github.run_number }}
       - run: cp android/app/build/outputs/apk/debug/app-debug.apk PAGER.apk

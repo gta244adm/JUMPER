@@ -8,6 +8,15 @@ require(pagerUrl.startsWith("https://")) { "Defina PAGER_URL com o endereço htt
 android {
     namespace = "app.pager"
     compileSdk = 35
+    // Chave fixa (segredos do GitHub) para o APK novo instalar por cima do antigo.
+    val keyFile = System.getenv("APK_KEY_FILE")
+    if (!keyFile.isNullOrEmpty()) signingConfigs.getByName("debug") {
+        storeFile = file(keyFile)
+        storeType = "pkcs12"
+        storePassword = System.getenv("APK_KEY_PASSWORD")
+        keyAlias = "pager"
+        keyPassword = System.getenv("APK_KEY_PASSWORD")
+    }
     defaultConfig {
         applicationId = "app.pager"
         minSdk = 26
