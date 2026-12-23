@@ -892,6 +892,15 @@
         lines.push("  negociação " + peer.pc.signalingState +
           (peer.pc.remoteDescription ? " com resposta" : " sem resposta") +
           ", rotas enviadas " + peer.sent + ", recebidas " + peer.received);
+        const stuck = peer.pc.remoteDescription && Date.now() - peer.created > 8000 &&
+          peer.pc.connectionState !== "connected";
+        if (stuck && !peer.sent) {
+          lines.push("⚠️ ESTE aparelho está bloqueando a chamada. Desligue VPN ou extensão " +
+            "de privacidade, ou abra o site em outro navegador.");
+        } else if (stuck && !peer.received) {
+          lines.push("⚠️ O bloqueio está no aparelho de " + peer.name +
+            ": ele precisa desligar VPN ou extensão, ou usar outro navegador.");
+        }
       }
       if (call === active) $("callInfo").textContent = lines.join("\n");
     }
@@ -997,7 +1006,7 @@
     function createPeer(active, info, offerer) {
       const pc = new RTCPeerConnection({ iceServers: active.ice });
       const peer = { pc, offerer, name: info.name, callId: info.call_id, candidates: [],
-        stream: new MediaStream(), sent: 0, received: 0, tile: addTile(info.id, info.name, true),
+        stream: new MediaStream(), sent: 0, received: 0, created: Date.now(), tile: addTile(info.id, info.name, true),
         audio: document.createElement("audio") };
       // O som sai por um <audio> próprio: o quadro sem vídeo fica com altura zero.
       peer.audio.autoplay = true;
