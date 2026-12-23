@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     paths: ["desktop/**", ".github/workflows/windows.yml"]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -38,3 +40,8 @@ jobs:
       - run: dotnet publish desktop/Pager.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true "-p:PagerUrl=${{ vars.PAGER_URL || 'https://gta244adm.github.io/PAGER/' }}" -o out
       - uses: actions/upload-artifact@v4
         with: { name: pager-exe, path: out/PAGER.exe }
+      - name: Publicar o exe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "exe-${{ github.run_number }}" out/PAGER.exe --target "${{ github.sha }}" --title "PAGER.exe ${{ github.run_number }}" --notes "Build para Windows" --latest
