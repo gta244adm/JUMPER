@@ -2680,9 +2680,10 @@ sendFile = async file => {
 };
 
 // ---------------------------------------------------------------- novidades (uma vez por versão)
-const NEWS = "12", NEWS_KEY = "pager_news";
+const NEWS = "13", NEWS_KEY = "pager_news";
 function showNews() {
   openModal("Novidades", ...[
+    "💾 Anexos ficam guardados no aparelho mesmo depois da limpeza do servidor",
     "❤️ Reações rápidas nas mensagens",
     "📊 Criar enquete ficou mais fácil (botão de emoji)",
     "👆 Segure uma conversa para fixar, silenciar ou marcar como lida",
@@ -3296,6 +3297,169 @@ $("roomList").addEventListener("contextmenu", e => {
   cancelHold();
   if ($("modal").hidden) roomMenu(data);
 });
+</script>
+<script>
+// ---------------------------------------------------------------- cópia dos anexos no aparelho (IndexedDB)
+const KEPT_LIMIT = 500 * 1024 * 1024;
+let keptDb = null;
+function openKept() {
+  keptDb ||= new Promise((done, reject) => {
+    const request = indexedDB.open("pager_files", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("files", { keyPath: "key" });
+    request.onsuccess = () => done(request.result);
+    request.onerror = () => reject(request.error);
+  }).catch(error => { keptDb = null; throw error; });
+  return keptDb;
+}
+async function store(mode, run) {
+  const db = await openKept();
+  return new Promise((done, reject) => {
+    const transaction = db.transaction("files", mode), request = run(transaction.objectStore("files"));
+    transaction.oncomplete = () => done(request?.result);
+    transaction.onerror = transaction.onabort = () => reject(transaction.error);
+  });
+}
+// Cada conta só enxerga as próprias cópias.
+const keptKey = path => me.id + "|" + path;
+const keptAll = async () => (await store("readonly", s => s.getAll())).filter(f => f.key.startsWith(me.id + "|"));
+const keptGet = path => store("readonly", s => s.get(keptKey(path)));
+const keptDrop = path => store("readwrite", s => s.delete(keptKey(path)));
+
+// Apagado pela pessoa não volta a ser baixado neste aparelho.
+const skipped = path => (prefs.dropped || []).includes(path);
+function forget(paths) {
+  prefs.dropped = [...paths, ...(prefs.dropped || [])].slice(0, 2000);
+  save();
+}
+
+async function makeRoom(extra) {
+  const files = (await store("readonly", s => s.getAll())).sort((a, b) => a.saved - b.saved);
+  let total = files.reduce((sum, f) => sum + f.blob.size, extra);
+  for (const file of files) {
+    if (total <= KEPT_LIMIT) break;
+    await store("readwrite", s => s.delete(file.key));
+    total -= file.blob.size;
+  }
+}
+
+let keepQueue = Promise.resolve();
+const queued = new Set();
+function keep(message, roomId) {
+  const path = message.media_path;
+  if (!path || prefs.noKeep || skipped(path) || queued.has(path)) return keepQueue;
+  const account = me.id;
+  queued.add(path);
+  keepQueue = keepQueue.then(async () => {
+    if (me?.id !== account || await keptGet(path)) return;
+    const url = signedUrls.get(path)?.url;
+    if (!url) return;
+    const response = await fetch(url);
+    if (!response.ok) return;
+    const blob = await response.blob();
+    if (blob.size > KEPT_LIMIT / 4 || me?.id !== account) return;
+    await makeRoom(blob.size);
+    await store("readwrite", s => s.put({ key: keptKey(path), path, room: roomId, id: message.id, name: message.name, kind: message.media_kind, blob, saved: Date.now() }));
+  }).catch(error => console.warn(error)).finally(() => queued.delete(path));
+  return keepQueue;
+}
+
+// Usa a cópia local quando existe; o que falta vem do servidor.
+const serverSign = signUrls;
+signUrls = async paths => {
+  for (const path of paths) {
+    if (signedUrls.get(path)?.until > Date.now()) continue;
+    try {
+      const file = await keptGet(path);
+      if (file) signedUrls.set(path, { url: URL.createObjectURL(file.blob), until: Infinity });
+    } catch (error) { console.warn(error); }
+  }
+  await serverSign(paths);
+};
+
+// Mensagem apagada na conversa apaga também a cópia.
+async function prune(roomId, messages) {
+  const present = new Set(messages.map(m => m.media_path).filter(Boolean));
+  const oldest = messages.length ? Math.min(...messages.map(m => m.id)) : 0;
+  for (const file of await keptAll()) {
+    if (file.room === roomId && file.id >= oldest && !present.has(file.path)) await keptDrop(file.path);
+  }
+}
+const renderBeforeKeep = renderMessages;
+renderMessages = async (data, mine) => {
+  const roomId = room?.id;
+  await renderBeforeKeep(data, mine);
+  if (mine !== session || !roomId) return;
+  data.messages.forEach(m => keep(m, roomId));
+  prune(roomId, data.messages).catch(console.warn);
+};
+
+// Conversas fechadas com mensagem nova também são copiadas.
+async function keepRoom(id) {
+  const data = await rpc("jp_poll", { p_room: id, p_read: false });
+  const attached = data.messages.filter(m => m.media_path);
+  await signUrls(attached.map(m => m.media_path));
+  for (const message of attached) await keep(message, id);
+}
+const seenLast = new Map();
+const listBeforeKeep = pollList;
+pollList = async () => {
+  await listBeforeKeep();
+  if (!me || prefs.noKeep) return;
+  for (const item of rooms) {
+    const changed = seenLast.get(item.id) !== item.last_id;
+    seenLast.set(item.id, item.last_id);
+    if (changed && item.id !== room?.id) await keepRoom(item.id).catch(console.warn);
+  }
+};
+
+async function keepEverything() {
+  toast("Guardando… deixe o app aberto.");
+  let failed = 0;
+  for (const item of rooms) await keepRoom(item.id).catch(error => { failed++; console.warn(error); });
+  toast(failed ? "Não consegui ler " + failed + " conversa(s)." : "💾 Anexos guardados.");
+}
+
+let keptUrls = [];
+async function showKept() {
+  keptUrls.forEach(URL.revokeObjectURL);
+  keptUrls = [];
+  const files = (await keptAll()).sort((a, b) => b.saved - a.saved);
+  const size = files.reduce((sum, f) => sum + f.blob.size, 0) / 1048576;
+  const cards = files.slice(0, 60).map(file => {
+    const url = URL.createObjectURL(file.blob), card = el("div", "card stack");
+    keptUrls.push(url);
+    const preview = el(file.kind === "image" ? "img" : "video", "media");
+    preview.src = url; preview.controls = true;
+    card.append(el("div", "muted", file.name + " · " + Math.ceil(file.blob.size / 1024) + " KB"), preview);
+    if (!window.PagerAndroid) {
+      const link = el("a", "", "⬇️ Salvar no aparelho");
+      link.href = url; link.download = file.path.split("/").pop();
+      card.append(link);
+    }
+    card.append(button("🗑 Excluir deste aparelho", "danger", async () => {
+      forget([file.path]); await keptDrop(file.path); signedUrls.delete(file.path); showKept();
+    }));
+    return card;
+  });
+  openModal("Arquivos guardados",
+    el("div", "muted", files.length + " arquivo(s), " + size.toFixed(1) + " MB neste aparelho." + (files.length > 60 ? " Mostrando os 60 mais recentes." : "")),
+    check("Guardar anexos neste aparelho", !prefs.noKeep, on => { prefs.noKeep = !on; save(); }),
+    button("💾 Guardar tudo agora", "", () => keepEverything().then(showKept, fail)),
+    ...cards,
+    ...(files.length ? [button("Excluir tudo deste aparelho", "danger", async () => {
+      if (!confirm("Excluir todas as cópias? O que o servidor já limpou não volta.")) return;
+      forget(files.map(f => f.path));
+      for (const file of files) await keptDrop(file.path);
+      signedUrls.clear(); showKept();
+    })] : []));
+}
+const settingsBeforeKeep = settings;
+settings = () => {
+  settingsBeforeKeep();
+  $("sheet").append(heading("Armazenamento"), button("💾 Arquivos guardados", "ghost", () => showKept().catch(fail)));
+};
+document.querySelectorAll(".actions button").forEach(b => { if (b.textContent.includes("Configurações")) b.replaceWith(button("⚙️ Configurações", "ghost", settings)); });
+navigator.storage?.persist?.().catch(console.warn);
 </script>
 </body>
 </html>
