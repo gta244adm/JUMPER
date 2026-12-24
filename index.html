@@ -2680,9 +2680,17 @@ sendFile = async file => {
 };
 
 // ---------------------------------------------------------------- novidades (uma vez por versão)
-const NEWS = "13", NEWS_KEY = "pager_news";
+const NEWS = "14", NEWS_KEY = "pager_news";
 function showNews() {
   openModal("Novidades", ...[
+    "⬇️ Botão para voltar às mensagens novas",
+    "📎 Cole ou arraste uma imagem para a conversa",
+    "📌 Fixe uma mensagem no topo (só no seu aparelho)",
+    "▶️ Prévia de links do YouTube e emojis grandes",
+    "🟢 Veja quem está falando na chamada",
+    "🔇 Opção de entrar na chamada com o microfone desligado",
+    "💡 A tela fica ligada durante a chamada",
+    "📶 Economia de dados e contador de não lidas no título",
     "💾 Anexos ficam guardados no aparelho mesmo depois da limpeza do servidor",
     "❤️ Reações rápidas nas mensagens",
     "📊 Criar enquete ficou mais fácil (botão de emoji)",
@@ -3346,7 +3354,7 @@ let keepQueue = Promise.resolve();
 const queued = new Set();
 function keep(message, roomId) {
   const path = message.media_path;
-  if (!path || prefs.noKeep || skipped(path) || queued.has(path)) return keepQueue;
+  if (!path || prefs.noKeep || prefs.saver || skipped(path) || queued.has(path)) return keepQueue;
   const account = me.id;
   queued.add(path);
   keepQueue = keepQueue.then(async () => {
@@ -3460,6 +3468,172 @@ settings = () => {
 };
 document.querySelectorAll(".actions button").forEach(b => { if (b.textContent.includes("Configurações")) b.replaceWith(button("⚙️ Configurações", "ghost", settings)); });
 navigator.storage?.persist?.().catch(console.warn);
+</script>
+<style>
+#toEnd{position:fixed;right:18px;bottom:calc(92px + env(safe-area-inset-bottom));z-index:6;border-radius:999px;box-shadow:0 8px 20px #0007}
+#pinned{display:flex;gap:10px;align-items:center;padding:8px 14px;background:var(--soft);border-bottom:1px solid var(--line);font-size:13px;cursor:pointer;flex:none}
+#pinned span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pinned button{padding:4px 9px}
+.body.jumbo{font-size:44px;line-height:1.2}
+.youtube{display:block;margin-top:8px;max-width:280px}.youtube img{display:block;width:100%;border-radius:14px}
+.tile.speaking{outline:3px solid var(--ok);outline-offset:-3px}
+</style>
+<script>
+// ---------------------------------------------------------------- 1. voltar para o fim
+const list = $("messages");
+const atEnd = () => list.scrollHeight - list.scrollTop - list.clientHeight < 160;
+let waiting = 0, lastShown = null;
+const toEnd = button("", "", () => { list.scrollTo({ top: list.scrollHeight, behavior: "smooth" }); });
+toEnd.id = "toEnd";
+document.body.append(toEnd);
+function paintToEnd() {
+  const end = !room || atEnd();
+  if (end) waiting = 0;
+  toEnd.hidden = end || !$("modal").hidden;
+  toEnd.textContent = waiting ? "⬇️ " + waiting + (waiting > 1 ? " novas" : " nova") : "⬇️";
+}
+list.addEventListener("scroll", paintToEnd, { passive: true });
+setInterval(paintToEnd, 700);
+
+// ---------------------------------------------------------------- 2. colar e arrastar arquivos
+const firstFile = data => [...(data?.files || [])][0];
+document.addEventListener("paste", e => {
+  const file = firstFile(e.clipboardData);
+  if (!file || !room || !me?.full) return;
+  e.preventDefault();
+  sendFile(file).catch(fail);
+});
+document.addEventListener("dragover", e => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); });
+document.addEventListener("drop", e => {
+  const file = firstFile(e.dataTransfer);
+  if (!file) return;
+  e.preventDefault();
+  if (room && me?.full) sendFile(file).catch(fail);
+});
+
+// ---------------------------------------------------------------- 3. mensagem fixada (só neste aparelho)
+const pinBar = el("div"); pinBar.id = "pinned"; pinBar.hidden = true;
+list.before(pinBar);
+function paintPin() {
+  const pin = room && prefs.pinnedMessage?.[room.id];
+  pinBar.hidden = !pin;
+  if (!pin) return;
+  pinBar.replaceChildren(el("span", "", "📌 " + pin.name + ": " + pin.text), button("✕", "ghost", e => {
+    e?.stopPropagation();
+    delete prefs.pinnedMessage[room.id];
+    save(); paintPin();
+  }));
+  pinBar.onclick = event => {
+    if (event.target.closest("button")) return;
+    const row = list.querySelector('.msg[data-id="' + pin.id + '"]');
+    if (row) row.scrollIntoView({ block: "center", behavior: "smooth" });
+    else toast("A mensagem fixada não está mais nesta tela.");
+  };
+}
+
+// ---------------------------------------------------------------- 4, 5 e 6. emoji grande, YouTube e economia de dados
+const nodeBeforeLooks = messageNode;
+messageNode = message => {
+  const row = nodeBeforeLooks(message), body = row.querySelector(".body"), text = message.body || "";
+  if (body && text.length <= 24 && /\p{Extended_Pictographic}/u.test(text) && /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(text)) body.classList.add("jumbo");
+  const id = /(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/))([\w-]{11})/.exec(text)?.[1];
+  if (body && id && !prefs.saver) {
+    const link = el("a", "youtube"), image = el("img");
+    link.href = "https://www.youtube.com/watch?v=" + id; link.target = "_blank"; link.rel = "noopener";
+    image.src = "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg"; image.alt = "Vídeo do YouTube"; image.loading = "lazy";
+    image.onerror = () => link.remove();
+    link.append(image); body.after(link);
+  }
+  const video = row.querySelector("video.media");
+  if (video && prefs.saver) video.preload = "none";
+  const acts = row.querySelector(".acts");
+  if (acts && text) acts.append(button("📌 Fixar no topo", "", () => {
+    (prefs.pinnedMessage ||= {})[room.id] = { id: message.id, name: message.name, text: text.slice(0, 160) };
+    save(); paintPin();
+  }));
+  return row;
+};
+const renderBeforeLooks = renderMessages;
+renderMessages = async (data, mine) => {
+  const newest = data.messages.length ? Math.max(...data.messages.map(m => m.id)) : 0;
+  const away = !atEnd(), previous = lastShown?.room === room?.id ? lastShown.id : null;
+  await renderBeforeLooks(data, mine);
+  if (mine !== session) return;
+  if (away && previous !== null) waiting += data.messages.filter(m => m.id > previous && m.sender_id !== me.id).length;
+  lastShown = { room: room?.id, id: newest };
+  paintPin(); paintToEnd();
+};
+
+// ---------------------------------------------------------------- 7. não lidas no título e no ícone
+const listBeforeCount = pollList;
+pollList = async () => {
+  await listBeforeCount();
+  const count = me ? rooms.reduce((sum, r) => sum + (prefs.muted.includes(r.id) ? 0 : r.unread || 0), 0) : 0;
+  document.title = count ? "(" + count + ") PAGER" : "PAGER";
+  (count ? navigator.setAppBadge?.(count) : navigator.clearAppBadge?.())?.catch(console.warn);
+};
+
+// ---------------------------------------------------------------- 8, 9 e 10. chamada: tela ligada, quem fala e entrar mudo
+const callBeforeExtras = startCall;
+startCall = async () => {
+  const before = call;
+  await callBeforeExtras();
+  if (prefs.joinMuted && call && call !== before && call.mic) { call.mic.enabled = false; updateCallButtons(); }
+};
+
+let screenLock = null, locking = false;
+async function keepScreenOn() {
+  const wanted = !!call && !document.hidden;
+  if (wanted && !screenLock && !locking && navigator.wakeLock) {
+    locking = true;
+    try {
+      screenLock = await navigator.wakeLock.request("screen");
+      screenLock.addEventListener("release", () => { screenLock = null; });
+    } catch (error) { console.warn(error); }
+    locking = false;
+  } else if (!call && screenLock) {
+    screenLock.release().catch(console.warn);
+    screenLock = null;
+  }
+}
+
+let listener = null;
+const heard = new Map();
+function watchVoices() {
+  keepScreenOn();
+  if (!call) {
+    heard.forEach(h => h.source.disconnect());
+    heard.clear();
+    return;
+  }
+  for (const peer of call.peers.values()) {
+    const stream = peer.audio.srcObject;
+    if (!stream) continue;
+    let entry = heard.get(peer);
+    if (entry?.stream !== stream) {
+      entry?.source.disconnect();
+      listener ||= new AudioContext();
+      const analyser = listener.createAnalyser(), source = listener.createMediaStreamSource(stream);
+      analyser.fftSize = 256;
+      source.connect(analyser);
+      entry = { stream, source, analyser, samples: new Uint8Array(analyser.fftSize) };
+      heard.set(peer, entry);
+    }
+    listener.resume().catch(console.warn);
+    entry.analyser.getByteTimeDomainData(entry.samples);
+    const level = entry.samples.reduce((sum, v) => sum + Math.abs(v - 128), 0) / entry.samples.length;
+    peer.tile.box.classList.toggle("speaking", level > 4);
+  }
+}
+setInterval(watchVoices, 250);
+
+const settingsBeforeTen = settings;
+settings = () => {
+  settingsBeforeTen();
+  $("sheet").append(heading("Chamada e dados"), pref("Entrar com microfone desligado", "joinMuted"),
+    check("Economia de dados", prefs.saver, on => { prefs.saver = on; save(); rerender(); }));
+};
+document.querySelectorAll(".actions button").forEach(b => { if (b.textContent.includes("Configurações")) b.replaceWith(button("⚙️ Configurações", "ghost", settings)); });
 </script>
 </body>
 </html>
